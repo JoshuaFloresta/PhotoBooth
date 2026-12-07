@@ -56,7 +56,13 @@ const server = http.createServer(async (req, res) => {
   }
 
   const url = new URL(req.url || '/', `http://localhost:${PORT}`);
-  const origin = `${url.protocol}//${req.headers.host || `localhost:${PORT}`}`;
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const proto = forwardedProto || url.protocol.replace(':', '');
+  const origin = `${proto}://${req.headers.host || `localhost:${PORT}`}`;
+
+  if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
+    return sendJson(res, 200, { ok: true, service: 'photobooth-share-server' });
+  }
 
   // POST /api/sessions
   if (req.method === 'POST' && url.pathname === '/api/sessions') {
@@ -195,6 +201,6 @@ const server = http.createServer(async (req, res) => {
   sendJson(res, 404, { error: 'Route not found' });
 });
 
-server.listen(PORT, () => {
-  console.log(`Trendy Photobooth share server listening on http://localhost:${PORT}`);
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Photobooth share server listening on http://0.0.0.0:${PORT}`);
 });

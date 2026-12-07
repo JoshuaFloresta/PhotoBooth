@@ -98,6 +98,13 @@ export const App: React.FC = () => {
 
   // Dedicated share page (/s/:id or /?s=:id)
   if (shareId) {
+    if (!store.hydrated) {
+      return (
+        <div style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: 'var(--paper)' }}>
+          <span style={{ fontFamily: 'var(--font-display)', fontWeight: 700 }}>Loading...</span>
+        </div>
+      );
+    }
     return (
       <SharePage
         shareId={shareId}
@@ -115,6 +122,13 @@ export const App: React.FC = () => {
 
   // Dedicated remote duet guest page (/duet/:inviteId or /?duet=:inviteId) — minimal execution-only UI
   if (duetInviteId) {
+    if (!store.hydrated) {
+      return (
+        <div style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: 'var(--paper)' }}>
+          <span style={{ fontFamily: 'var(--font-display)', fontWeight: 700 }}>Loading your half...</span>
+        </div>
+      );
+    }
     return (
       <DuetGuestPage
         inviteId={duetInviteId}

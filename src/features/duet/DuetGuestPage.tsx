@@ -91,6 +91,8 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
 
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setNotFound(false);
     fetchDuetInvite(inviteId, shareApiBaseUrl)
       .then((inv) => {
         if (!active) return;
@@ -237,9 +239,15 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
   if (notFound) {
     return (
       <div style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: 'var(--paper)', padding: 24, textAlign: 'center' }}>
-        <div>
-          <h1 style={{ fontFamily: 'var(--font-display)', margin: '0 0 8px' }}>Invite Expired</h1>
-          <p style={{ color: 'var(--ink-soft)', margin: 0 }}>This duet link is no longer active.</p>
+        <div style={{ maxWidth: 420 }}>
+          <h1 style={{ fontFamily: 'var(--font-display)', margin: '0 0 8px' }}>
+            {shareApiBaseUrl ? 'Invite Expired or Not Found' : 'Invite Not Found on This Device'}
+          </h1>
+          <p style={{ color: 'var(--ink-soft)', margin: 0, lineHeight: 1.5 }}>
+            {shareApiBaseUrl
+              ? 'This duet link is no longer active or has expired.'
+              : 'No Share Server is configured yet, so duet invites are stored only inside the sender’s browser. To share across different phones/devices, deploy the share server and set VITE_SHARE_API_URL.'}
+          </p>
         </div>
       </div>
     );
