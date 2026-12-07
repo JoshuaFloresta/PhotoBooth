@@ -150,7 +150,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
     async (capturedRight: Blob[]) => {
       const mergedBlobs = await Promise.all(
         hostShots.map((leftBlob, i) =>
-          mergeDuet(leftBlob, capturedRight[i] ?? capturedRight[0], { w: 1200, h: 900 }, seamStyle)
+          mergeDuet(leftBlob, capturedRight[i] ?? capturedRight[0], { w: 1200, h: 420 }, seamStyle)
         )
       );
       await completeDuetInvite(inviteId, mergedBlobs, shareApiBaseUrl);
@@ -291,7 +291,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
   }
 
   const total = hostShots.length;
-  const activeCue = lyricCues[activeIdx] || "I'LL GIVE IT TO SOMEONE SPECIAL";
+  const activeCue = lyricCues[activeIdx] || '';
   const filterCss = buildPreviewCssFilter(filterId, 100);
 
   return (
@@ -317,10 +317,9 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
 
       {/* Main 3-Column Editorial Duet Layout */}
       <div className="duet-editorial-layout" style={{ flex: 1 }}>
-        {/* Left Editorial Title */}
+        {/* Left Pose Count */}
         <div style={{ justifySelf: 'center', textAlign: 'left', maxWidth: 240 }}>
-          <div style={{ fontSize: '0.78rem', color: 'var(--ink-soft)', marginBottom: 4 }}>other half</div>
-          <Star size={24} fill="#111111" color="#111111" />
+          <Star size={22} fill="#111111" color="#111111" />
           <div
             style={{
               fontFamily: 'var(--font-display)',
@@ -332,9 +331,6 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
             }}
           >
             {total} POSES
-            <br />
-            1 SONG
-            <br />2 CITIES
           </div>
         </div>
 
@@ -346,11 +342,11 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
             return (
               <div key={idx} className="duet-strip-row">
                 {/* Sender's Left Half (all poses visible for receiver to match) */}
-                <div className="duet-half-cell">
+                <div className="duet-half-cell" style={{ background: '#ffffff' }}>
                   <img
                     src={leftUrl}
                     alt={`Partner pose ${idx + 1}`}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover', filter: filterCss }}
+                    style={{ width: '100%', height: '100%', objectFit: 'contain', filter: filterCss }}
                   />
                 </div>
 
@@ -358,6 +354,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
                 <div
                   className="duet-half-cell"
                   style={{
+                    background: rightUrl ? '#ffffff' : '#141414',
                     border: isActiveSlot ? '1.5px dashed rgba(255,255,255,0.72)' : undefined,
                   }}
                 >
@@ -366,7 +363,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
                       <img
                         src={rightUrl}
                         alt={`Your pose ${idx + 1}`}
-                        style={{ width: '100%', height: '100%', objectFit: 'cover', filter: filterCss }}
+                        style={{ width: '100%', height: '100%', objectFit: 'contain', filter: filterCss }}
                       />
                       {!capturing ? (
                         <button
@@ -481,20 +478,23 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
           })}
         </div>
 
-        {/* Right Lyric Cue & Progress Dashes */}
+        {/* Right Lyric Cue (only if added) & Progress Dashes */}
         <div style={{ justifySelf: 'center', maxWidth: 250, textAlign: 'left' }}>
-          <div
-            style={{
-              fontFamily: 'var(--font-display)',
-              fontWeight: 800,
-              fontSize: 'clamp(1.1rem, 2.2vw, 1.45rem)',
-              lineHeight: 1.15,
-              textTransform: 'uppercase',
-            }}
-          >
-            {activeCue}
-          </div>
-          <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
+          {activeCue ? (
+            <div
+              style={{
+                fontFamily: 'var(--font-display)',
+                fontWeight: 800,
+                fontSize: 'clamp(1.1rem, 2.2vw, 1.45rem)',
+                lineHeight: 1.15,
+                textTransform: 'uppercase',
+                marginBottom: 10,
+              }}
+            >
+              {activeCue}
+            </div>
+          ) : null}
+          <div style={{ display: 'flex', gap: 6 }}>
             {hostUrls.map((_, idx) => (
               <span
                 key={idx}

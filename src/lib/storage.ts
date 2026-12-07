@@ -51,7 +51,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   kioskAutoResetSec: 60,
   adminPin: '1234',
   muted: false,
-  shareApiBaseUrl: '',
+  shareApiBaseUrl: import.meta.env.VITE_SHARE_API_URL || '',
   eventTitle: 'Photobooth',
   language: 'en',
   recordMicAudio: false,

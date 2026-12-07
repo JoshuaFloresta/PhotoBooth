@@ -223,12 +223,21 @@ export const PresetEditor: React.FC<PresetEditorProps> = ({
             display: 'flex',
             gap: 6,
             padding: '10px 16px',
-            borderBottom: '2px solid var(--ink)',
-            background: '#fff6e9',
+            borderBottom: '1.5px solid var(--ink)',
+            background: 'var(--paper)',
             overflowX: 'auto',
           }}
         >
-          {(['layout', 'look', 'timer', 'poses', 'lyrics', 'share'] as EditorTab[]).map((t) => (
+          {(
+            [
+              'layout',
+              'look',
+              'timer',
+              'poses',
+              ...(draft.lyrics?.cues?.length || tab === 'lyrics' ? (['lyrics'] as const) : []),
+              'share',
+            ] as EditorTab[]
+          ).map((t) => (
             <button
               key={t}
               type="button"
@@ -776,6 +785,17 @@ export const PresetEditor: React.FC<PresetEditorProps> = ({
                     </select>
                   </label>
                 ))}
+
+                {!draft.lyrics?.cues?.length ? (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ marginTop: 4 }}
+                    onClick={() => setTab('lyrics')}
+                  >
+                    + Add Lyric Prompts (Optional)
+                  </button>
+                ) : null}
               </>
             )}
 

@@ -73,7 +73,7 @@ export async function createShareSession(params: {
 
     return {
       id: data.id,
-      url: `${window.location.origin}/s/${data.id}`,
+      url: `${window.location.origin}/?s=${data.id}`,
       deleteToken: data.deleteToken,
       expiresAt: data.expiresAt,
       isLocalOnly: false,
@@ -95,7 +95,7 @@ export async function createShareSession(params: {
 
   return {
     id,
-    url: `${window.location.origin}/s/${id}`,
+    url: `${window.location.origin}/?s=${id}`,
     deleteToken,
     expiresAt,
     isLocalOnly: true,

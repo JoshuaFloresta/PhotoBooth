@@ -249,6 +249,46 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
           {editTab === 'look' && (
             <>
               <div>
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>Photo Framing</div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className={`btn ${
+                      (preset.layout.imageFit ?? (preset.layout.kind === 'duet' ? 'contain' : 'cover')) === 'contain'
+                        ? 'btn-dark'
+                        : ''
+                    }`}
+                    style={{ minHeight: 34, padding: '4px 12px', fontSize: '0.8rem' }}
+                    onClick={() =>
+                      onUpdatePreset({
+                        ...preset,
+                        layout: { ...preset.layout, imageFit: 'contain' },
+                      })
+                    }
+                  >
+                    Fit Full Photo (No Crop)
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${
+                      (preset.layout.imageFit ?? (preset.layout.kind === 'duet' ? 'contain' : 'cover')) === 'cover'
+                        ? 'btn-dark'
+                        : ''
+                    }`}
+                    style={{ minHeight: 34, padding: '4px 12px', fontSize: '0.8rem' }}
+                    onClick={() =>
+                      onUpdatePreset({
+                        ...preset,
+                        layout: { ...preset.layout, imageFit: 'cover' },
+                      })
+                    }
+                  >
+                    Fill Frame (Crop)
+                  </button>
+                </div>
+              </div>
+
+              <div>
                 <div style={{ fontWeight: 700, marginBottom: 6 }}>Filter</div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   {FILTERS.map((f) => (

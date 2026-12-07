@@ -87,9 +87,17 @@ export const App: React.FC = () => {
   const activePreset =
     store.presets.find((p) => p.id === store.activePresetId) ?? store.presets[0];
 
-  // Dedicated share page (/s/:id)
-  if (pathname.startsWith('/s/')) {
-    const shareId = pathname.slice(3).split('/')[0];
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashRoute = window.location.hash.replace(/^#/, '');
+
+  const shareId = pathname.startsWith('/s/')
+    ? pathname.slice(3).split('/')[0]
+    : hashRoute.startsWith('/s/')
+      ? hashRoute.slice(3).split('/')[0]
+      : searchParams.get('s');
+
+  // Dedicated share page (/s/:id or /?s=:id)
+  if (shareId) {
     return (
       <SharePage
         shareId={shareId}
@@ -99,12 +107,17 @@ export const App: React.FC = () => {
     );
   }
 
-  // Dedicated remote duet guest page (/duet/:inviteId) — minimal execution-only UI
-  if (pathname.startsWith('/duet/')) {
-    const inviteId = pathname.slice(6).split('/')[0];
+  const duetInviteId = pathname.startsWith('/duet/')
+    ? pathname.slice(6).split('/')[0]
+    : hashRoute.startsWith('/duet/')
+      ? hashRoute.slice(6).split('/')[0]
+      : searchParams.get('duet');
+
+  // Dedicated remote duet guest page (/duet/:inviteId or /?duet=:inviteId) — minimal execution-only UI
+  if (duetInviteId) {
     return (
       <DuetGuestPage
-        inviteId={inviteId}
+        inviteId={duetInviteId}
         shareApiBaseUrl={store.settings.shareApiBaseUrl || undefined}
       />
     );

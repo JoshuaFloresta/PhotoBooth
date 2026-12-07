@@ -9,11 +9,11 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'icons/*.svg'],
       manifest: {
-        name: 'Trendy Photobooth',
+        name: 'Photobooth',
         short_name: 'Photobooth',
-        description: 'Y2K digicam, film strip, duet split-frame, and lyric-pose web photobooth.',
-        theme_color: '#14121a',
-        background_color: '#fff6e9',
+        description: 'Minimalist black-and-white web photobooth with duet split-frame and instant prints.',
+        theme_color: '#111111',
+        background_color: '#f5f3ef',
         display: 'standalone',
         orientation: 'any',
         icons: [

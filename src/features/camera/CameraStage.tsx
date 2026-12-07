@@ -372,6 +372,7 @@ export const CameraStage: React.FC<CameraStageProps> = ({
           return;
         }
         if (duetSide === 'left') {
+          const duetOut = { w: 1200, h: Math.max(420, Math.round(1200 / baseAspect)) };
           if (isImportDuet) {
             const availableRight = duetRightShots.filter(Boolean);
             if (availableRight.length > 0) {
@@ -381,7 +382,7 @@ export const CameraStage: React.FC<CameraStageProps> = ({
                   mergeDuet(
                     leftBlob,
                     duetRightShots[idx] ?? availableRight[idx % availableRight.length],
-                    { w: 1200, h: 900 },
+                    duetOut,
                     seam
                   )
                 )
@@ -399,9 +400,10 @@ export const CameraStage: React.FC<CameraStageProps> = ({
           return;
         } else {
           const seam = preset.layout.duetSeam ?? 'clean';
+          const duetOut = { w: 1200, h: Math.max(420, Math.round(1200 / baseAspect)) };
           const merged = await Promise.all(
             duetLeftShots.map((leftBlob, idx) =>
-              mergeDuet(leftBlob, captured[idx] ?? captured[0], { w: 1200, h: 900 }, seam)
+              mergeDuet(leftBlob, captured[idx] ?? captured[0], duetOut, seam)
             )
           );
           setDuetLeftShots([]);
@@ -419,6 +421,7 @@ export const CameraStage: React.FC<CameraStageProps> = ({
     }
   }, [
     activeTimer,
+    baseAspect,
     cameraReady,
     cancelCapture,
     captureAspect,
@@ -565,12 +568,13 @@ export const CameraStage: React.FC<CameraStageProps> = ({
     const availableRight = duetRightShots.filter(Boolean);
     if (!duetLeftShots.length || !availableRight.length) return;
     const seam = preset.layout.duetSeam ?? 'clean';
+    const duetOut = { w: 1200, h: Math.max(420, Math.round(1200 / baseAspect)) };
     const merged = await Promise.all(
       duetLeftShots.map((leftBlob, idx) =>
         mergeDuet(
           leftBlob,
           duetRightShots[idx] ?? availableRight[idx % availableRight.length],
-          { w: 1200, h: 900 },
+          duetOut,
           seam
         )
       )
@@ -767,10 +771,9 @@ export const CameraStage: React.FC<CameraStageProps> = ({
         ) : isDuet ? (
           /* Duet Editorial Booth View: Shows ALL N poses in the strip to check every pose */
           <div className="duet-editorial-layout">
-            {/* Left Editorial Title */}
+            {/* Left Minimal Pose Counter (shows song/title only if lyrics were added) */}
             <div style={{ justifySelf: 'center', textAlign: 'left', maxWidth: 200 }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--ink-soft)', marginBottom: 4 }}>other half</div>
-              <Star size={22} fill="#111111" color="#111111" />
+              <Star size={20} fill="#111111" color="#111111" />
               <div
                 style={{
                   fontFamily: 'var(--font-display)',
@@ -782,10 +785,12 @@ export const CameraStage: React.FC<CameraStageProps> = ({
                 }}
               >
                 {duetRows} POSES
-                <br />
-                1 SONG
-                <br />2 CITIES
               </div>
+              {preset.lyrics?.title ? (
+                <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--ink-soft)', marginTop: 4 }}>
+                  {preset.lyrics.title}
+                </div>
+              ) : null}
             </div>
 
             {/* Center Full Vertical Strip showing ALL snaps taken */}
@@ -808,14 +813,17 @@ export const CameraStage: React.FC<CameraStageProps> = ({
                     {/* Left Half (Host) */}
                     <div
                       className="duet-half-cell"
-                      style={{ border: isLeftLive ? '1.5px dashed rgba(255,255,255,0.75)' : undefined }}
+                      style={{
+                        background: leftUrl && !isLeftLive ? '#ffffff' : '#141414',
+                        border: isLeftLive ? '1.5px dashed rgba(255,255,255,0.75)' : undefined,
+                      }}
                     >
                       {leftUrl && !isLeftLive ? (
                         <>
                           <img
                             src={leftUrl}
                             alt={`Left pose ${idx + 1}`}
-                            style={{ width: '100%', height: '100%', objectFit: 'cover', filter: previewFilterCss }}
+                            style={{ width: '100%', height: '100%', objectFit: 'contain', filter: previewFilterCss }}
                           />
                           {!isRunning ? (
                             <button
@@ -875,14 +883,17 @@ export const CameraStage: React.FC<CameraStageProps> = ({
                     {/* Right Half (Partner or Imported Image) */}
                     <div
                       className="duet-half-cell"
-                      style={{ border: isRightLive && !isImportDuet ? '1.5px dashed rgba(255,255,255,0.75)' : undefined }}
+                      style={{
+                        background: rightUrl ? '#ffffff' : '#141414',
+                        border: isRightLive && !isImportDuet ? '1.5px dashed rgba(255,255,255,0.75)' : undefined,
+                      }}
                     >
                       {rightUrl ? (
                         <>
                           <img
                             src={rightUrl}
                             alt={`Right pose ${idx + 1}`}
-                            style={{ width: '100%', height: '100%', objectFit: 'cover', filter: previewFilterCss }}
+                            style={{ width: '100%', height: '100%', objectFit: 'contain', filter: previewFilterCss }}
                           />
                           {isImportDuet && !isRunning ? (
                             <button
@@ -964,23 +975,23 @@ export const CameraStage: React.FC<CameraStageProps> = ({
               })}
             </div>
 
-            {/* Right Lyric Cue / Import Hint & Progress Dashes */}
+            {/* Right Column: User-added Lyric Cue (only if added) + Pose Progress Dashes */}
             <div style={{ justifySelf: 'center', maxWidth: 220, textAlign: 'left' }}>
-              <div
-                style={{
-                  fontFamily: 'var(--font-display)',
-                  fontWeight: 800,
-                  fontSize: 'clamp(0.95rem, 1.8vw, 1.25rem)',
-                  lineHeight: 1.18,
-                  textTransform: 'uppercase',
-                }}
-              >
-                {currentLyricCue?.text ||
-                  (isImportDuet
-                    ? 'IMPORT RIGHT IMAGE · SNAP LEFT'
-                    : "I'LL GIVE IT TO SOMEONE SPECIAL")}
-              </div>
-              <div style={{ display: 'flex', gap: 5, marginTop: 8 }}>
+              {currentLyricCue?.text ? (
+                <div
+                  style={{
+                    fontFamily: 'var(--font-display)',
+                    fontWeight: 800,
+                    fontSize: 'clamp(0.95rem, 1.8vw, 1.25rem)',
+                    lineHeight: 1.18,
+                    textTransform: 'uppercase',
+                    marginBottom: 8,
+                  }}
+                >
+                  {currentLyricCue.text}
+                </div>
+              ) : null}
+              <div style={{ display: 'flex', gap: 5 }}>
                 {Array.from({ length: duetRows }).map((_, idx) => {
                   const filled =
                     duetSide === 'left'
@@ -1237,8 +1248,10 @@ export const CameraStage: React.FC<CameraStageProps> = ({
                 <X size={16} />
               </button>
             </div>
-            <p style={{ fontSize: '0.84rem', color: 'var(--ink-soft)', margin: '8px 0 12px' }}>
-              Receiver sees all {duetRows} of your poses and captures their half. Updates live when complete.
+            <p style={{ fontSize: '0.82rem', color: 'var(--ink-soft)', margin: '8px 0 12px', lineHeight: 1.4 }}>
+              {settings.shareApiBaseUrl
+                ? `Receiver sees all ${duetRows} of your poses and captures their half. Updates live when complete.`
+                : `Local-only mode: this link works in another tab on this same browser. Set a Share Backend URL in Settings to send to another phone/device.`}
             </p>
             <img
               src={duetInvite.qrDataUrl}
@@ -1260,6 +1273,17 @@ export const CameraStage: React.FC<CameraStageProps> = ({
                 <Copy size={14} />
                 Copy
               </button>
+            </div>
+            <div style={{ marginTop: 10 }}>
+              <a
+                href={duetInvite.url}
+                target="_blank"
+                rel="noreferrer"
+                className="btn"
+                style={{ width: '100%', textDecoration: 'none' }}
+              >
+                Open Invite in New Tab
+              </a>
             </div>
           </div>
         </div>

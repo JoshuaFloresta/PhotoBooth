@@ -56,6 +56,7 @@ export interface Preset {
     duetSeam?: SeamStyle;
     duetNames?: [string, string];
     duetPartnerSource?: 'camera' | 'import';
+    imageFit?: 'contain' | 'cover';
   };
 
   capture: {

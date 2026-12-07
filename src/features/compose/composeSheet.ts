@@ -74,6 +74,27 @@ function drawCoverImage(
   ctx.drawImage(source, sx, sy, sw, sh, dx, dy, dw, dh);
 }
 
+function drawContainImage(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  bgColor = '#ffffff'
+) {
+  const { w: sw0, h: sh0 } = getSourceDims(source);
+  if (!sw0 || !sh0) return;
+  ctx.fillStyle = bgColor;
+  ctx.fillRect(dx, dy, dw, dh);
+  const scale = Math.min(dw / sw0, dh / sh0);
+  const w = sw0 * scale;
+  const h = sh0 * scale;
+  const x = dx + (dw - w) / 2;
+  const y = dy + (dh - h) / 2;
+  ctx.drawImage(source, 0, 0, sw0, sh0, x, y, w, h);
+}
+
 function drawDuetSeam(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -128,8 +149,8 @@ function drawDuetSeam(
 
     const size = Math.max(16, Math.min(w, h) * 0.14);
     const cy = y + h / 2;
-    ctx.fillStyle = '#ff4fa3';
-    ctx.strokeStyle = '#14121a';
+    ctx.fillStyle = '#111111';
+    ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = Math.max(2, size * 0.12);
     ctx.beginPath();
     ctx.moveTo(midX, cy + size * 0.45);
@@ -176,6 +197,10 @@ async function renderSinglePanel(
     hasCaptionOrStamp
   );
 
+  const useContain =
+    (preset.layout.imageFit ?? (preset.layout.kind === 'duet' ? 'contain' : 'cover')) === 'contain';
+  const slotBgColor = frame.backgroundType === 'color' ? frame.backgroundValue : '#ffffff';
+
   // Render each photo slot through offscreen canvas for cross-browser filter + grain
   const slotRadius = Math.max(0, Math.round((preset.layout.radius / 200) * panelW * 0.5));
   for (let i = 0; i < slots.length; i++) {
@@ -187,7 +212,11 @@ async function renderSinglePanel(
     slotCanvas.width = Math.max(2, Math.round(slot.w));
     slotCanvas.height = Math.max(2, Math.round(slot.h));
     const sctx = slotCanvas.getContext('2d')!;
-    drawCoverImage(sctx, src, 0, 0, slotCanvas.width, slotCanvas.height);
+    if (useContain) {
+      drawContainImage(sctx, src, 0, 0, slotCanvas.width, slotCanvas.height, slotBgColor);
+    } else {
+      drawCoverImage(sctx, src, 0, 0, slotCanvas.width, slotCanvas.height);
+    }
 
     applyFilterAndGrainToCanvas(
       slotCanvas,
@@ -203,7 +232,7 @@ async function renderSinglePanel(
     ctx.drawImage(slotCanvas, slot.x, slot.y, slot.w, slot.h);
 
     if (preset.layout.kind === 'duet') {
-      drawDuetSeam(ctx, slot.x, slot.y, slot.w, slot.h, preset.layout.duetSeam ?? 'heart');
+      drawDuetSeam(ctx, slot.x, slot.y, slot.w, slot.h, preset.layout.duetSeam ?? 'clean');
     }
 
     if (preset.look.caption.dateStamp) {
@@ -228,20 +257,25 @@ async function renderSinglePanel(
     }
   }
 
+  const hasDuetNames = Boolean(
+    preset.layout.kind === 'duet' &&
+      preset.layout.duetNames &&
+      (preset.layout.duetNames[0]?.trim() || preset.layout.duetNames[1]?.trim())
+  );
+
   // Draw duet names if applicable
-  if (preset.layout.kind === 'duet' && preset.layout.duetNames && slots[0]) {
+  if (hasDuetNames && preset.layout.duetNames) {
     const [leftName, rightName] = preset.layout.duetNames;
-    if (leftName || rightName) {
-      const fontSize = Math.max(11, Math.round(panelW * 0.042));
-      ctx.save();
-      ctx.font = `700 ${fontSize}px "Syne", sans-serif`;
-      ctx.fillStyle = preset.look.caption.color || frame.textColor;
-      ctx.textAlign = 'center';
-      const labelY = footerTop + fontSize * 0.3;
-      if (leftName) ctx.fillText(leftName, panelW * 0.27, labelY);
-      if (rightName) ctx.fillText(rightName, panelW * 0.73, labelY);
-      ctx.restore();
-    }
+    const labelFontSize = Math.max(10, Math.round(panelW * 0.028));
+    ctx.save();
+    ctx.font = `700 ${labelFontSize}px "Syne", sans-serif`;
+    ctx.fillStyle = preset.look.caption.color || frame.textColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    const labelY = footerTop + Math.round(panelH * 0.01);
+    if (leftName?.trim()) ctx.fillText(leftName.trim(), panelW * 0.27, labelY, panelW * 0.42);
+    if (rightName?.trim()) ctx.fillText(rightName.trim(), panelW * 0.73, labelY, panelW * 0.42);
+    ctx.restore();
   }
 
   // Draw caption text
@@ -254,16 +288,15 @@ async function renderSinglePanel(
           : preset.look.caption.font === 'Syne'
             ? '"Syne", sans-serif'
             : '"DM Sans", sans-serif';
-    const fontSize = Math.max(12, Math.round(panelW * (preset.look.caption.font === 'Caveat' ? 0.085 : 0.052)));
+    const fontSize = Math.max(12, Math.round(panelW * (preset.look.caption.font === 'Caveat' ? 0.075 : 0.042)));
     ctx.save();
     ctx.font = `700 ${fontSize}px ${fontFamily}`;
     ctx.fillStyle = preset.look.caption.color || frame.textColor;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const captionY =
-      preset.layout.kind === 'duet' && (preset.layout.duetNames?.[0] || preset.layout.duetNames?.[1])
-        ? footerTop + fontSize * 1.15
-        : footerTop + (panelH - footerTop) * 0.44;
+    const captionY = hasDuetNames
+      ? footerTop + Math.round(panelH * 0.058)
+      : footerTop + (panelH - footerTop) * 0.46;
     ctx.fillText(preset.look.caption.text.trim(), panelW / 2, captionY, panelW * 0.88);
     ctx.restore();
   }

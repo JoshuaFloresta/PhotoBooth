@@ -22,11 +22,40 @@ async function blobOrSourceToBitmap(src: Blob | CanvasImageSource): Promise<Canv
   }
 }
 
+function getImageDims(src: CanvasImageSource): { w: number; h: number } {
+  if (src instanceof HTMLCanvasElement) return { w: src.width, h: src.height };
+  if (typeof ImageBitmap !== 'undefined' && src instanceof ImageBitmap) {
+    return { w: src.width, h: src.height };
+  }
+  if (src instanceof HTMLImageElement) {
+    return { w: src.naturalWidth || src.width, h: src.naturalHeight || src.height };
+  }
+  return { w: 800, h: 600 };
+}
+
+function drawContainHalf(
+  ctx: CanvasRenderingContext2D,
+  src: CanvasImageSource,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+) {
+  const { w: sw0, h: sh0 } = getImageDims(src);
+  if (!sw0 || !sh0) return;
+  const scale = Math.min(dw / sw0, dh / sh0);
+  const w = sw0 * scale;
+  const h = sh0 * scale;
+  const x = dx + (dw - w) / 2;
+  const y = dy + (dh - h) / 2;
+  ctx.drawImage(src, 0, 0, sw0, sh0, x, y, w, h);
+}
+
 export async function mergeDuet(
   left: Blob | CanvasImageSource,
   right: Blob | CanvasImageSource,
-  out: { w: number; h: number } = { w: 1200, h: 900 },
-  seam: SeamStyle = 'heart'
+  out: { w: number; h: number } = { w: 1200, h: 600 },
+  seam: SeamStyle = 'clean'
 ): Promise<Blob> {
   const [leftImg, rightImg] = await Promise.all([
     blobOrSourceToBitmap(left),
@@ -39,8 +68,11 @@ export async function mergeDuet(
   const ctx = c.getContext('2d')!;
   const halfW = out.w / 2;
 
-  ctx.drawImage(leftImg, 0, 0, halfW, out.h);
-  ctx.drawImage(rightImg, halfW, 0, halfW, out.h);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, out.w, out.h);
+
+  drawContainHalf(ctx, leftImg, 0, 0, halfW, out.h);
+  drawContainHalf(ctx, rightImg, halfW, 0, halfW, out.h);
 
   // Seam overlay
   if (seam === 'line') {
@@ -132,7 +164,7 @@ export async function createDuetInvite(params: {
     const data = (await res.json()) as { inviteId: string };
     return {
       inviteId: data.inviteId,
-      inviteUrl: `${window.location.origin}/duet/${data.inviteId}`,
+      inviteUrl: `${window.location.origin}/?duet=${data.inviteId}`,
     };
   }
 
@@ -151,7 +183,7 @@ export async function createDuetInvite(params: {
 
   return {
     inviteId,
-    inviteUrl: `${window.location.origin}/duet/${inviteId}`,
+    inviteUrl: `${window.location.origin}/?duet=${inviteId}`,
   };
 }
 

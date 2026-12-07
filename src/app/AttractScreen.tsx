@@ -55,10 +55,10 @@ export const AttractScreen: React.FC<AttractScreenProps> = ({
       <div
         className="card-retro"
         style={{
-          width: 'min(820px, 100%)',
+          width: 'min(880px, 100%)',
           padding: '28px 24px',
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
           gap: 24,
           alignItems: 'center',
           background: '#ffffff',
@@ -74,27 +74,26 @@ export const AttractScreen: React.FC<AttractScreenProps> = ({
           }}
         >
           <span className="chrome-pill" style={{ padding: '5px 12px', fontSize: '0.74rem', letterSpacing: '0.06em' }}>
-            MINIMAL BOOTH · DUET · LYRIC POSE
+            MINIMAL PHOTO BOOTH
           </span>
 
           <h1
             style={{
               margin: 0,
               fontFamily: 'var(--font-display)',
-              fontSize: 'clamp(1.85rem, 4.2vw, 2.75rem)',
+              fontSize: 'clamp(1.45rem, 3.1vw, 2.25rem)',
               lineHeight: 1.05,
               fontWeight: 800,
               letterSpacing: '-0.02em',
-              maxWidth: '100%',
-              overflowWrap: 'break-word',
+              whiteSpace: 'nowrap',
             }}
           >
             {displayTitle}
           </h1>
 
           <p style={{ margin: 0, fontSize: '0.96rem', color: 'var(--ink-soft)', lineHeight: 1.5 }}>
-            Instant black-and-white film strips, split-frame duets with friends, lyric-guided
-            poses, and print or QR sharing.
+            Instant black-and-white film strips, split-frame duets with friends or imported
+            images, and instant print or QR sharing.
           </p>
 
           <button
