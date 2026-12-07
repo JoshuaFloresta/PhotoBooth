@@ -1,0 +1,231 @@
+import { nanoid } from 'nanoid';
+import { create } from 'zustand';
+import { soundEngine } from '../lib/sound';
+import {
+  DEFAULT_SETTINGS,
+  loadCustomReferencesFromDb,
+  loadPresetsFromDb,
+  loadSessionsFromDb,
+  loadSettingsFromDb,
+  saveCustomReferencesToDb,
+  savePresetsToDb,
+  saveSessionsToDb,
+  saveSettingsToDb,
+} from '../lib/storage';
+import type { AppSettings, BoothStage, Preset, ReferencePose, Session } from '../lib/types';
+import { BUILT_IN_PRESETS, clonePreset, mergeBuiltInAndCustomPresets } from '../features/presets/defaults';
+
+interface BoothStore {
+  hydrated: boolean;
+  stage: BoothStage;
+  presets: Preset[];
+  activePresetId: string;
+  activeTimer: number;
+  shots: Blob[];
+  recordedVideo: Blob | null;
+  sessions: Session[];
+  customReferences: ReferencePose[];
+  settings: AppSettings;
+
+  hydrate: () => Promise<void>;
+  setStage: (stage: BoothStage) => void;
+  selectPreset: (id: string) => void;
+  setActiveTimer: (sec: number) => void;
+  addCustomTimer: (sec: number) => void;
+  removeTimer: (sec: number) => void;
+  resetTimers: () => void;
+
+  updatePreset: (preset: Preset) => void;
+  duplicatePreset: (id: string) => Preset;
+  deletePreset: (id: string) => void;
+  resetPresetToDefault: (id: string) => void;
+  importPreset: (preset: Preset) => void;
+
+  setShots: (shots: Blob[]) => void;
+  replaceShot: (index: number, blob: Blob) => void;
+  setRecordedVideo: (video: Blob | null) => void;
+  resetSessionCapture: () => void;
+
+  addSession: (session: Session) => void;
+  clearSessions: () => void;
+  addCustomReference: (ref: ReferencePose) => void;
+  updateSettings: (patch: Partial<AppSettings>) => void;
+}
+
+export const useBoothStore = create<BoothStore>((set, get) => ({
+  hydrated: false,
+  stage: 'idle',
+  presets: BUILT_IN_PRESETS,
+  activePresetId: BUILT_IN_PRESETS[0].id,
+  activeTimer: BUILT_IN_PRESETS[0].capture.defaultTimer,
+  shots: [],
+  recordedVideo: null,
+  sessions: [],
+  customReferences: [],
+  settings: DEFAULT_SETTINGS,
+
+  hydrate: async () => {
+    const [storedPresets, sessions, customReferences, settings] = await Promise.all([
+      loadPresetsFromDb(),
+      loadSessionsFromDb(),
+      loadCustomReferencesFromDb(),
+      loadSettingsFromDb(),
+    ]);
+    const presets = mergeBuiltInAndCustomPresets(storedPresets);
+    soundEngine.setMuted(settings.muted);
+    const first = presets.find((p) => p.pinned) ?? presets[0];
+    set({
+      hydrated: true,
+      presets,
+      activePresetId: first.id,
+      activeTimer: first.capture.defaultTimer,
+      sessions,
+      customReferences,
+      settings,
+    });
+  },
+
+  setStage: (stage) => set({ stage }),
+
+  selectPreset: (id) => {
+    const preset = get().presets.find((p) => p.id === id);
+    if (!preset) return;
+    set({
+      activePresetId: id,
+      activeTimer: preset.capture.defaultTimer,
+    });
+  },
+
+  setActiveTimer: (sec) => set({ activeTimer: Math.max(0, Math.min(60, sec)) }),
+
+  addCustomTimer: (sec) => {
+    const clean = Math.max(1, Math.min(60, Math.round(sec)));
+    const { presets, activePresetId } = get();
+    const current = presets.find((p) => p.id === activePresetId);
+    if (!current) return;
+    const nextTimers = Array.from(new Set([...current.capture.timers, clean])).sort((a, b) => a - b);
+    const updated: Preset = {
+      ...current,
+      capture: { ...current.capture, timers: nextTimers },
+    };
+    get().updatePreset(updated);
+    set({ activeTimer: clean });
+  },
+
+  removeTimer: (sec) => {
+    const { presets, activePresetId, activeTimer } = get();
+    const current = presets.find((p) => p.id === activePresetId);
+    if (!current) return;
+    const nextTimers = current.capture.timers.filter((t) => t !== sec);
+    const updated: Preset = {
+      ...current,
+      capture: {
+        ...current.capture,
+        timers: nextTimers,
+        defaultTimer: current.capture.defaultTimer === sec ? 0 : current.capture.defaultTimer,
+      },
+    };
+    get().updatePreset(updated);
+    if (activeTimer === sec) {
+      set({ activeTimer: nextTimers[0] ?? 0 });
+    }
+  },
+
+  resetTimers: () => {
+    const { presets, activePresetId } = get();
+    const current = presets.find((p) => p.id === activePresetId);
+    if (!current) return;
+    const updated: Preset = {
+      ...current,
+      capture: { ...current.capture, timers: [3, 5, 10], defaultTimer: 3 },
+    };
+    get().updatePreset(updated);
+    set({ activeTimer: 3 });
+  },
+
+  updatePreset: (preset) => {
+    const next = get().presets.map((p) => (p.id === preset.id ? preset : p));
+    set({ presets: next });
+    void savePresetsToDb(next);
+  },
+
+  duplicatePreset: (id) => {
+    const source = get().presets.find((p) => p.id === id) ?? get().presets[0];
+    const copy = clonePreset(source, { id: `custom-${nanoid(8)}` });
+    const next = [...get().presets, copy];
+    set({
+      presets: next,
+      activePresetId: copy.id,
+      activeTimer: copy.capture.defaultTimer,
+    });
+    void savePresetsToDb(next);
+    return copy;
+  },
+
+  deletePreset: (id) => {
+    const target = get().presets.find((p) => p.id === id);
+    if (!target || target.builtIn) return;
+    const next = get().presets.filter((p) => p.id !== id);
+    const fallback = next[0];
+    set({
+      presets: next,
+      activePresetId: get().activePresetId === id ? fallback.id : get().activePresetId,
+    });
+    void savePresetsToDb(next);
+  },
+
+  resetPresetToDefault: (id) => {
+    const builtIn = BUILT_IN_PRESETS.find((b) => b.id === id);
+    if (!builtIn) return;
+    const restored = JSON.parse(JSON.stringify(builtIn)) as Preset;
+    const next = get().presets.map((p) => (p.id === id ? restored : p));
+    set({
+      presets: next,
+      activeTimer: get().activePresetId === id ? restored.capture.defaultTimer : get().activeTimer,
+    });
+    void savePresetsToDb(next);
+  },
+
+  importPreset: (preset) => {
+    const copy = clonePreset(preset, { id: `import-${nanoid(8)}`, name: preset.name });
+    const next = [...get().presets, copy];
+    set({ presets: next, activePresetId: copy.id, activeTimer: copy.capture.defaultTimer });
+    void savePresetsToDb(next);
+  },
+
+  setShots: (shots) => set({ shots }),
+
+  replaceShot: (index, blob) => {
+    const next = [...get().shots];
+    next[index] = blob;
+    set({ shots: next });
+  },
+
+  setRecordedVideo: (recordedVideo) => set({ recordedVideo }),
+
+  resetSessionCapture: () => set({ shots: [], recordedVideo: null }),
+
+  addSession: (session) => {
+    const next = [session, ...get().sessions].slice(0, 30);
+    set({ sessions: next });
+    void saveSessionsToDb(next);
+  },
+
+  clearSessions: () => {
+    set({ sessions: [] });
+    void saveSessionsToDb([]);
+  },
+
+  addCustomReference: (ref) => {
+    const next = [ref, ...get().customReferences];
+    set({ customReferences: next });
+    void saveCustomReferencesToDb(next);
+  },
+
+  updateSettings: (patch) => {
+    const next = { ...get().settings, ...patch };
+    soundEngine.setMuted(next.muted);
+    set({ settings: next });
+    void saveSettingsToDb(next);
+  },
+}));

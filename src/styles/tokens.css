@@ -1,0 +1,25 @@
+:root {
+  --ink: #111111;
+  --ink-soft: #5c5b58;
+  --paper: #f5f3ef;
+  --paper-alt: #ebe8e2;
+  --surface: #ffffff;
+  --surface-dark: #161616;
+  --accent: #111111;
+  --muted-bg: #e7e4de;
+  --border: #d4d1ca;
+  --danger: #111111;
+  --radius: 14px;
+  --radius-sm: 10px;
+  --radius-pill: 999px;
+  --shadow: 0 12px 32px rgba(17, 17, 17, 0.09);
+  --shadow-subtle: 0 2px 8px rgba(17, 17, 17, 0.06);
+  --font-display: 'Syne', system-ui, -apple-system, sans-serif;
+  --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --font-hand: 'Caveat', cursive;
+  --font-stamp: 'DotGothic16', ui-monospace, monospace;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+}
