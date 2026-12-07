@@ -5,7 +5,7 @@ export const BUILT_IN_PRESETS: Preset[] = [
   {
     id: 'classic-strip',
     name: 'Classic Strip',
-    tagline: '4-cut B&W booth strip',
+    tagline: '4-cut vertical booth strip',
     version: 1,
     builtIn: true,
     pinned: true,
@@ -30,9 +30,9 @@ export const BUILT_IN_PRESETS: Preset[] = [
       handsFree: true,
     },
     look: {
-      filterId: 'bw',
+      filterId: 'none',
       intensity: 100,
-      grain: 16,
+      grain: 0,
       frameId: 'classic-white',
       background: { type: 'color', value: '#ffffff' },
       stickers: [],
@@ -263,7 +263,7 @@ export const BUILT_IN_PRESETS: Preset[] = [
   {
     id: 'duet-split',
     name: 'Duet Split',
-    tagline: '4-pose B&W left + right friend strip',
+    tagline: '4-pose left + right friend strip',
     version: 1,
     builtIn: true,
     pinned: true,
@@ -291,9 +291,9 @@ export const BUILT_IN_PRESETS: Preset[] = [
       handsFree: true,
     },
     look: {
-      filterId: 'bw',
+      filterId: 'none',
       intensity: 100,
-      grain: 12,
+      grain: 0,
       frameId: 'classic-white',
       background: { type: 'color', value: '#ffffff' },
       stickers: [],
@@ -344,9 +344,9 @@ export const BUILT_IN_PRESETS: Preset[] = [
       handsFree: true,
     },
     look: {
-      filterId: 'bw',
+      filterId: 'none',
       intensity: 100,
-      grain: 12,
+      grain: 0,
       frameId: 'classic-white',
       background: { type: 'color', value: '#ffffff' },
       stickers: [],

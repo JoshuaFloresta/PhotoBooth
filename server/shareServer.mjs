@@ -144,7 +144,7 @@ const server = http.createServer(async (req, res) => {
       inviteId,
       presetId: body.presetId || 'duet-split',
       seamStyle: body.seamStyle || 'clean',
-      filterId: body.filterId || 'bw',
+      filterId: body.filterId || 'none',
       lyricCues: Array.isArray(body.lyricCues) ? body.lyricCues : [],
       hostShotUrls: Array.isArray(body.hostShots) ? body.hostShots : [],
       mergedShotUrls: [],

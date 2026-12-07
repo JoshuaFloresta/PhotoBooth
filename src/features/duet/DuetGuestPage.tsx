@@ -30,7 +30,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [seamStyle, setSeamStyle] = useState<SeamStyle>('clean');
-  const [filterId, setFilterId] = useState<string>('bw');
+  const [filterId, setFilterId] = useState<string>('none');
   const [lyricCues, setLyricCues] = useState<string[]>([]);
   const [hostShots, setHostShots] = useState<Blob[]>([]);
   const [hostUrls, setHostUrls] = useState<string[]>([]);
@@ -102,7 +102,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
         setHostShots(inv.hostShots);
         setRightShots(new Array(inv.hostShots.length).fill(null));
         setSeamStyle((inv.seamStyle as SeamStyle) || 'clean');
-        setFilterId(inv.filterId || 'bw');
+        setFilterId(inv.filterId || 'none');
         setLyricCues(inv.lyricCues || []);
         setLoading(false);
         void startGuestCamera();
