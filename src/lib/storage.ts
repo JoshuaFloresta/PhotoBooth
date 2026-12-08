@@ -1,9 +1,10 @@
 import { get, set, del } from 'idb-keyval';
-import type { AppSettings, Preset, ReferencePose, Session } from './types';
+import type { AppSettings, Preset, ReferencePose, SavedDuetInvite, Session } from './types';
 
 const KEYS = {
   presets: 'pb:presets:v1',
   sessions: 'pb:sessions:v1',
+  savedDuetInvites: 'pb:saved-duet-invites:v1',
   blobs: 'pb:blob:',
   refs: 'pb:refs:v1',
   settings: 'pb:settings:v1',
@@ -162,4 +163,12 @@ export async function loadLocalDuetRecord(inviteId: string): Promise<LocalDuetRe
     return undefined;
   }
   return rec;
+}
+
+export async function loadSavedDuetInvitesFromDb(): Promise<SavedDuetInvite[]> {
+  return (await safeGet<SavedDuetInvite[]>(KEYS.savedDuetInvites)) ?? [];
+}
+
+export async function saveSavedDuetInvitesToDb(invites: SavedDuetInvite[]): Promise<void> {
+  await safeSet(KEYS.savedDuetInvites, invites);
 }

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bookmark,
   Camera,
   Copy,
   FlipHorizontal,
@@ -20,7 +21,7 @@ import {
 import { nanoid } from 'nanoid';
 import { isLowEndDevice } from '../../lib/device';
 import { saveBlobToDb } from '../../lib/storage';
-import type { AppSettings, Preset, ReferencePose } from '../../lib/types';
+import type { AppSettings, Preset, ReferencePose, SavedDuetInvite } from '../../lib/types';
 import { buildPreviewCssFilter } from '../compose/filters';
 import { getCaptureAspect } from '../compose/layouts';
 import { grabFrame } from '../capture/grabFrame';
@@ -45,6 +46,7 @@ interface CameraStageProps {
   customReferences: ReferencePose[];
   settings: AppSettings;
   retakeIndex: number | null;
+  savedDuetCount?: number;
   onSelectTimer: (sec: number) => void;
   onAddTimer: (sec: number) => void;
   onRemoveTimer: (sec: number) => void;
@@ -58,6 +60,8 @@ interface CameraStageProps {
     duetPairs?: Array<{ left: Blob; right: Blob }> | null
   ) => void;
   onRetakeCaptured: (index: number, blob: Blob) => void;
+  onSaveDuetInvite?: (invite: SavedDuetInvite) => void;
+  onOpenSavedDuets?: () => void;
 }
 
 export const CameraStage: React.FC<CameraStageProps> = ({
@@ -66,6 +70,7 @@ export const CameraStage: React.FC<CameraStageProps> = ({
   customReferences,
   settings,
   retakeIndex,
+  savedDuetCount = 0,
   onSelectTimer,
   onAddTimer,
   onRemoveTimer,
@@ -75,6 +80,8 @@ export const CameraStage: React.FC<CameraStageProps> = ({
   onCountdownChange,
   onCompleteSequence,
   onRetakeCaptured,
+  onSaveDuetInvite,
+  onOpenSavedDuets,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const captureVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -126,6 +133,7 @@ export const CameraStage: React.FC<CameraStageProps> = ({
   const [duetRightPreviewUrls, setDuetRightPreviewUrls] = useState<string[]>([]);
   const [duetRetakeLeftIdx, setDuetRetakeLeftIdx] = useState<number | null>(null);
   const [duetInvite, setDuetInvite] = useState<{ url: string; qrDataUrl: string } | null>(null);
+  const [savedLeftNotice, setSavedLeftNotice] = useState(false);
 
   useEffect(() => {
     setRecordVideo(preset.capture.recordVideo);
@@ -559,19 +567,38 @@ export const CameraStage: React.FC<CameraStageProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeTimer, cancelCapture, isRunning, onSelectTimer, preset.capture.timers, triggerShutter]);
 
-  const handleCreateRemoteDuetInvite = async () => {
+  const handleCreateRemoteDuetInvite = async (openModal = true) => {
     if (!duetLeftShots.length) return;
+    const seamStyle = preset.layout.duetSeam ?? 'clean';
+    const lyricCues = preset.lyrics?.cues.map((c) => c.text);
     const { inviteId, inviteUrl } = await createDuetInvite({
       presetId: preset.id,
-      seamStyle: preset.layout.duetSeam ?? 'clean',
+      seamStyle,
       filterId: preset.look.filterId,
       slotAspect: baseAspect,
-      lyricCues: preset.lyrics?.cues.map((c) => c.text),
+      lyricCues,
       hostShots: duetLeftShots,
       shareApiBaseUrl: settings.shareApiBaseUrl || undefined,
     });
-    const qr = await makeShareQR(inviteUrl);
-    setDuetInvite({ url: inviteUrl, qrDataUrl: qr.dataUrl });
+    onSaveDuetInvite?.({
+      inviteId,
+      inviteUrl,
+      presetId: preset.id,
+      presetName: preset.name,
+      seamStyle,
+      filterId: preset.look.filterId,
+      slotAspect: baseAspect,
+      lyricCues,
+      createdAt: Date.now(),
+      leftShots: duetLeftShots,
+    });
+    setSavedLeftNotice(true);
+    window.setTimeout(() => setSavedLeftNotice(false), 3000);
+
+    if (openModal) {
+      const qr = await makeShareQR(inviteUrl);
+      setDuetInvite({ url: inviteUrl, qrDataUrl: qr.dataUrl });
+    }
 
     subscribeDuetCompletion(inviteId, settings.shareApiBaseUrl || undefined, (mergedShots) => {
       setDuetInvite(null);
@@ -738,6 +765,18 @@ export const CameraStage: React.FC<CameraStageProps> = ({
                     : `Duet · Partner Half (${duetRightShots.length}/${duetRows})`
                 : `${preset.name} · ${preset.layout.shots} ${preset.layout.shots === 1 ? 'shot' : 'shots'}`}
           </span>
+
+          {isDuet && savedDuetCount > 0 && onOpenSavedDuets ? (
+            <button
+              type="button"
+              className="btn"
+              style={{ minHeight: 28, padding: '2px 10px', fontSize: '0.74rem' }}
+              onClick={onOpenSavedDuets}
+            >
+              <Bookmark size={12} />
+              Saved Links ({savedDuetCount})
+            </button>
+          ) : null}
 
           {isRecording ? (
             <span
@@ -1316,12 +1355,32 @@ export const CameraStage: React.FC<CameraStageProps> = ({
               style={{ minHeight: 34, padding: '4px 12px', fontSize: '0.78rem' }}
               onClick={() => {
                 setDuetMode('remote');
-                void handleCreateRemoteDuetInvite();
+                void handleCreateRemoteDuetInvite(true);
               }}
             >
               <QrCode size={14} />
               Send Link / QR
             </button>
+            <button
+              type="button"
+              className="btn btn-lime"
+              style={{ minHeight: 34, padding: '4px 12px', fontSize: '0.78rem' }}
+              onClick={() => void handleCreateRemoteDuetInvite(false)}
+              title="Save your left-side shots and link so you can reuse them anytime in Gallery"
+            >
+              <Bookmark size={14} />
+              {savedLeftNotice ? 'Saved Left Link!' : 'Save Left Link'}
+            </button>
+            {savedDuetCount > 0 && onOpenSavedDuets ? (
+              <button
+                type="button"
+                className="btn"
+                style={{ minHeight: 34, padding: '4px 10px', fontSize: '0.78rem' }}
+                onClick={onOpenSavedDuets}
+              >
+                Saved ({savedDuetCount})
+              </button>
+            ) : null}
             <button
               type="button"
               className="btn"

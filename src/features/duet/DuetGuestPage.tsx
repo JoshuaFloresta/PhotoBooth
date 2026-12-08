@@ -370,6 +370,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
         <OutputStage
           preset={guestPreset}
           shots={mergedShots}
+          duetPairs={duetPairs}
           recordedVideo={null}
           settings={{ ...settings, shareApiBaseUrl: shareApiBaseUrl ?? settings.shareApiBaseUrl }}
           onSessionSaved={() => {}}

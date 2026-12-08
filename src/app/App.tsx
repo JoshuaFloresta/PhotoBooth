@@ -25,6 +25,7 @@ export const App: React.FC = () => {
   const [pathname, setPathname] = useState(() => window.location.pathname);
   const [editingPreset, setEditingPreset] = useState<Preset | null>(null);
   const [showGallery, setShowGallery] = useState(false);
+  const [galleryTab, setGalleryTab] = useState<'photos' | 'duets'>('photos');
   const [showSettings, setShowSettings] = useState(false);
   const [showMobilePresets, setShowMobilePresets] = useState(false);
   const [retakeIndex, setRetakeIndex] = useState<number | null>(null);
@@ -258,7 +259,10 @@ export const App: React.FC = () => {
               type="button"
               className="btn"
               style={{ minHeight: 38, padding: '4px 10px', fontSize: '0.8rem' }}
-              onClick={() => setShowGallery(true)}
+              onClick={() => {
+                setGalleryTab('photos');
+                setShowGallery(true);
+              }}
             >
               <ImageIcon size={15} />
               <span>{store.sessions.length}</span>
@@ -342,6 +346,7 @@ export const App: React.FC = () => {
                 customReferences={store.customReferences}
                 settings={store.settings}
                 retakeIndex={retakeIndex}
+                savedDuetCount={store.savedDuetInvites.length}
                 onSelectTimer={(sec) => store.setActiveTimer(sec)}
                 onAddTimer={(sec) => store.addCustomTimer(sec)}
                 onRemoveTimer={(sec) => store.removeTimer(sec)}
@@ -362,6 +367,11 @@ export const App: React.FC = () => {
                   store.replaceShot(idx, blob);
                   setRetakeIndex(null);
                   store.setStage('review');
+                }}
+                onSaveDuetInvite={(inv) => store.addSavedDuetInvite(inv)}
+                onOpenSavedDuets={() => {
+                  setGalleryTab('duets');
+                  setShowGallery(true);
                 }}
               />
             </section>
@@ -489,9 +499,11 @@ export const App: React.FC = () => {
             <OutputStage
               preset={activePreset}
               shots={store.shots}
+              duetPairs={store.duetPairs}
               recordedVideo={store.recordedVideo}
               settings={store.settings}
               onSessionSaved={handleSessionSaved}
+              onBackToEdit={() => store.setStage('review')}
               onDoneReset={() => {
                 store.resetSessionCapture();
                 if (store.settings.kioskMode) {
@@ -578,7 +590,14 @@ export const App: React.FC = () => {
       {showGallery ? (
         <GalleryModal
           sessions={store.sessions}
+          savedDuetInvites={store.savedDuetInvites}
+          shareApiBaseUrl={store.settings.shareApiBaseUrl || undefined}
+          initialTab={galleryTab}
+          onEditSession={(session) => store.loadSessionForEdit(session)}
           onClearAll={() => store.clearSessions()}
+          onSaveDuetInvite={(inv) => store.addSavedDuetInvite(inv)}
+          onRemoveDuetInvite={(id) => store.removeSavedDuetInvite(id)}
+          onClearDuetInvites={() => store.clearSavedDuetInvites()}
           onClose={() => setShowGallery(false)}
         />
       ) : null}

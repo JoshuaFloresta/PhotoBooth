@@ -5,14 +5,16 @@ import {
   DEFAULT_SETTINGS,
   loadCustomReferencesFromDb,
   loadPresetsFromDb,
+  loadSavedDuetInvitesFromDb,
   loadSessionsFromDb,
   loadSettingsFromDb,
   saveCustomReferencesToDb,
   savePresetsToDb,
+  saveSavedDuetInvitesToDb,
   saveSessionsToDb,
   saveSettingsToDb,
 } from '../lib/storage';
-import type { AppSettings, BoothStage, Preset, ReferencePose, Session } from '../lib/types';
+import type { AppSettings, BoothStage, Preset, ReferencePose, SavedDuetInvite, Session } from '../lib/types';
 import { BUILT_IN_PRESETS, clonePreset, mergeBuiltInAndCustomPresets } from '../features/presets/defaults';
 
 export interface DuetPair {
@@ -30,6 +32,7 @@ interface BoothStore {
   duetPairs: DuetPair[] | null;
   recordedVideo: Blob | null;
   sessions: Session[];
+  savedDuetInvites: SavedDuetInvite[];
   customReferences: ReferencePose[];
   settings: AppSettings;
 
@@ -55,6 +58,10 @@ interface BoothStore {
 
   addSession: (session: Session) => void;
   clearSessions: () => void;
+  addSavedDuetInvite: (invite: SavedDuetInvite) => void;
+  removeSavedDuetInvite: (inviteId: string) => void;
+  clearSavedDuetInvites: () => void;
+  loadSessionForEdit: (session: Session) => void;
   addCustomReference: (ref: ReferencePose) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
 }
@@ -69,13 +76,15 @@ export const useBoothStore = create<BoothStore>((set, get) => ({
   duetPairs: null,
   recordedVideo: null,
   sessions: [],
+  savedDuetInvites: [],
   customReferences: [],
   settings: DEFAULT_SETTINGS,
 
   hydrate: async () => {
-    const [storedPresets, sessions, customReferences, settings] = await Promise.all([
+    const [storedPresets, sessions, savedDuetInvites, customReferences, settings] = await Promise.all([
       loadPresetsFromDb(),
       loadSessionsFromDb(),
+      loadSavedDuetInvitesFromDb(),
       loadCustomReferencesFromDb(),
       loadSettingsFromDb(),
     ]);
@@ -88,6 +97,7 @@ export const useBoothStore = create<BoothStore>((set, get) => ({
       activePresetId: first.id,
       activeTimer: first.capture.defaultTimer,
       sessions,
+      savedDuetInvites,
       customReferences,
       settings,
     });
@@ -224,6 +234,54 @@ export const useBoothStore = create<BoothStore>((set, get) => ({
   clearSessions: () => {
     set({ sessions: [] });
     void saveSessionsToDb([]);
+  },
+
+  addSavedDuetInvite: (invite) => {
+    const deduped = get().savedDuetInvites.filter((i) => i.inviteId !== invite.inviteId);
+    const next = [invite, ...deduped].slice(0, 20);
+    set({ savedDuetInvites: next });
+    void saveSavedDuetInvitesToDb(next);
+  },
+
+  removeSavedDuetInvite: (inviteId) => {
+    const next = get().savedDuetInvites.filter((i) => i.inviteId !== inviteId);
+    set({ savedDuetInvites: next });
+    void saveSavedDuetInvitesToDb(next);
+  },
+
+  clearSavedDuetInvites: () => {
+    set({ savedDuetInvites: [] });
+    void saveSavedDuetInvitesToDb([]);
+  },
+
+  loadSessionForEdit: (session) => {
+    const presets = get().presets;
+    const existing = presets.find((p) => p.id === session.presetId);
+    if (session.presetSnapshot && existing) {
+      const restored: Preset = {
+        ...(JSON.parse(JSON.stringify(session.presetSnapshot)) as Preset),
+        id: existing.id,
+        builtIn: existing.builtIn,
+      };
+      const updated = presets.map((p) => (p.id === existing.id ? restored : p));
+      set({
+        presets: updated,
+        activePresetId: existing.id,
+        shots: session.shots,
+        duetPairs: session.duetPairs ?? null,
+        recordedVideo: session.video ?? null,
+        stage: 'review',
+      });
+      void savePresetsToDb(updated);
+      return;
+    }
+    set({
+      activePresetId: existing ? existing.id : presets[0].id,
+      shots: session.shots,
+      duetPairs: session.duetPairs ?? null,
+      recordedVideo: session.video ?? null,
+      stage: 'review',
+    });
   },
 
   addCustomReference: (ref) => {

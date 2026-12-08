@@ -27,8 +27,16 @@ export const PresetPicker: React.FC<PresetPickerProps> = ({
   compact = false,
 }) => {
   const fileRef = useRef<HTMLInputElement>(null);
+  const [category, setCategory] = React.useState<'all' | 'holiday' | 'duet' | 'classic'>('all');
 
-  const sorted = [...presets].sort((a, b) => {
+  const filtered = presets.filter((p) => {
+    if (category === 'all') return true;
+    if (category === 'holiday') return p.id.startsWith('holiday-');
+    if (category === 'duet') return p.layout.kind === 'duet';
+    return !p.id.startsWith('holiday-') && p.layout.kind !== 'duet';
+  });
+
+  const sorted = [...filtered].sort((a, b) => {
     if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
     if (a.builtIn !== b.builtIn) return a.builtIn ? 1 : -1;
     return 0;
@@ -94,6 +102,27 @@ export const PresetPicker: React.FC<PresetPickerProps> = ({
             New
           </button>
         </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+        {(
+          [
+            ['all', `All (${presets.length})`],
+            ['holiday', 'Holidays'],
+            ['duet', 'Duet'],
+            ['classic', 'Classic'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className={`btn ${category === id ? 'btn-dark' : ''}`}
+            style={{ minHeight: 28, padding: '2px 9px', fontSize: '0.74rem' }}
+            onClick={() => setCategory(id)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       <div

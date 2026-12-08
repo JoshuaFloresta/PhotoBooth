@@ -129,6 +129,46 @@ export const STICKERS: StickerDef[] = [
     label: 'LUV U Tag',
     svg: wrapSvg(`<rect x="8" y="28" width="84" height="44" rx="14" fill="#ff4fa3" stroke="#14121a" stroke-width="5"/><text x="50" y="57" text-anchor="middle" font-family="sans-serif" font-weight="900" font-size="22" fill="#ffffff">LUV U</text>`),
   },
+  {
+    id: 'santa-hat',
+    label: 'Santa Hat',
+    svg: wrapSvg(`<path d="M18 68 C22 30 48 16 74 28 L68 48 C78 52 84 60 82 68 Z" fill="#e63946" stroke="#14121a" stroke-width="5" stroke-linejoin="round"/><rect x="12" y="62" width="74" height="18" rx="9" fill="#ffffff" stroke="#14121a" stroke-width="5"/><circle cx="78" cy="30" r="10" fill="#ffffff" stroke="#14121a" stroke-width="5"/>`),
+  },
+  {
+    id: 'snowflake',
+    label: 'Snowflake',
+    svg: wrapSvg(`<g stroke="#9ce8ff" stroke-width="7" stroke-linecap="round"><line x1="50" y1="10" x2="50" y2="90"/><line x1="15" y1="30" x2="85" y2="70"/><line x1="85" y1="30" x2="15" y2="70"/></g><circle cx="50" cy="50" r="10" fill="#ffffff" stroke="#14121a" stroke-width="4"/>`),
+  },
+  {
+    id: 'xmas-tree',
+    label: 'Holiday Tree',
+    svg: wrapSvg(`<rect x="42" y="72" width="16" height="18" fill="#8b5a2b" stroke="#14121a" stroke-width="4"/><polygon points="50,10 22,50 36,50 18,74 82,74 64,50 78,50" fill="#2d8a4e" stroke="#14121a" stroke-width="5" stroke-linejoin="round"/><circle cx="50" cy="12" r="7" fill="#ffe14d" stroke="#14121a" stroke-width="3"/>`),
+  },
+  {
+    id: 'pumpkin',
+    label: 'Jack-o-Lantern',
+    svg: wrapSvg(`<rect x="45" y="14" width="10" height="14" rx="3" fill="#2d8a4e" stroke="#14121a" stroke-width="4"/><ellipse cx="50" cy="56" rx="38" ry="30" fill="#ff7a00" stroke="#14121a" stroke-width="5"/><polygon points="32,48 40,38 44,48" fill="#14121a"/><polygon points="56,48 60,38 68,48" fill="#14121a"/><path d="M30 62 L38 70 L46 62 L54 70 L62 62 L70 68" fill="none" stroke="#14121a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`),
+  },
+  {
+    id: 'ghost-boo',
+    label: 'Cute Ghost',
+    svg: wrapSvg(`<path d="M22 86 V48 A28 28 0 0 1 78 48 V86 L66 76 L56 86 L44 76 L34 86 Z" fill="#ffffff" stroke="#14121a" stroke-width="5" stroke-linejoin="round"/><circle cx="40" cy="46" r="5" fill="#14121a"/><circle cx="60" cy="46" r="5" fill="#14121a"/><ellipse cx="50" cy="58" rx="6" ry="7" fill="#ff4fa3"/>`),
+  },
+  {
+    id: 'champagne-pop',
+    label: 'NYE Toast',
+    svg: wrapSvg(`<polygon points="22,64 78,64 68,26 32,26" fill="#ffd86b" stroke="#14121a" stroke-width="5" stroke-linejoin="round"/><line x1="50" y1="64" x2="50" y2="88" stroke="#14121a" stroke-width="5"/><line x1="34" y1="88" x2="66" y2="88" stroke="#14121a" stroke-width="5" stroke-linecap="round"/><circle cx="40" cy="14" r="5" fill="#ffe14d"/><circle cx="62" cy="12" r="4" fill="#ff4fa3"/>`),
+  },
+  {
+    id: 'party-confetti',
+    label: 'Party Popper',
+    svg: wrapSvg(`<polygon points="16,84 40,34 66,60" fill="#ff4fa3" stroke="#14121a" stroke-width="5" stroke-linejoin="round"/><circle cx="68" cy="24" r="7" fill="#ffd86b"/><circle cx="84" cy="42" r="6" fill="#c6ff3d"/><circle cx="52" cy="16" r="5" fill="#7be3ff"/>`),
+  },
+  {
+    id: 'clover-luck',
+    label: 'Lucky Clover',
+    svg: wrapSvg(`<circle cx="38" cy="38" r="16" fill="#38b000" stroke="#14121a" stroke-width="4"/><circle cx="62" cy="38" r="16" fill="#38b000" stroke="#14121a" stroke-width="4"/><circle cx="38" cy="60" r="16" fill="#38b000" stroke="#14121a" stroke-width="4"/><circle cx="62" cy="60" r="16" fill="#38b000" stroke="#14121a" stroke-width="4"/><path d="M50 64 Q48 82 60 90" fill="none" stroke="#14121a" stroke-width="5" stroke-linecap="round"/>`),
+  },
 ];
 
 export function getStickerDef(id: string): StickerDef | undefined {

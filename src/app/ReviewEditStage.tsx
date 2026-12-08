@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, Printer, RotateCcw, Sparkles, Sticker, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, MoveDiagonal2, Printer, RotateCcw, RotateCw, Sparkles, Sticker, Trash2, X } from 'lucide-react';
 import { nanoid } from 'nanoid';
 import type { Preset, StickerPlacement } from '../lib/types';
+import { BUILT_IN_PRESETS } from '../features/presets/defaults';
 import { composeSheet } from '../features/compose/composeSheet';
 import { FILTERS } from '../features/compose/filters';
 import { FRAMES } from '../features/compose/frames';
@@ -36,8 +37,36 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
   const [shotUrls, setShotUrls] = useState<string[]>([]);
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [selectedStickerUid, setSelectedStickerUid] = useState<string | null>(null);
+  const [isDragOverSheet, setIsDragOverSheet] = useState(false);
   const [editTab, setEditTab] = useState<'shots' | 'look' | 'stickers' | 'text'>('look');
-  const previewContainerRef = useRef<HTMLDivElement>(null);
+  const sheetStageRef = useRef<HTMLDivElement>(null);
+  const interactionRef = useRef<{
+    type: 'move' | 'resize' | 'rotate';
+    uid: string;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+    origScale: number;
+  } | null>(null);
+
+  const isDuplicateStrip =
+    Boolean(preset.layout.duplicateForCutting) &&
+    preset.layout.kind === 'strip' &&
+    preset.layout.paper.w === 2 &&
+    preset.layout.paper.h === 6 &&
+    preset.layout.paper.unit === 'in';
+  const panelWidthFrac = isDuplicateStrip ? 0.5 : 1;
+
+  // Exclude stickers from the async sheet re-render so dragging/resizing stays 60fps in the DOM overlay
+  const basePreviewKey = useMemo(
+    () =>
+      JSON.stringify({
+        layout: preset.layout,
+        look: { ...preset.look, stickers: [] },
+      }),
+    [preset.layout, preset.look]
+  );
 
   useEffect(() => {
     const urls = shots.map((b) => URL.createObjectURL(b));
@@ -48,7 +77,7 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
   useEffect(() => {
     let active = true;
     if (!shots.length) return;
-    composeSheet(preset, shots, { scale: 0.4 })
+    composeSheet(preset, shots, { scale: 0.4, skipStickers: true })
       .then((canvas) => {
         if (active) setPreviewUrl(canvas.toDataURL('image/png'));
       })
@@ -56,14 +85,16 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
     return () => {
       active = false;
     };
-  }, [preset, shots]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [basePreviewKey, shots]);
 
-  const addSticker = (stickerId: string) => {
+  const addSticker = (stickerId: string, x?: number, y?: number) => {
+    const stagger = (preset.look.stickers.length % 5) * 0.04 - 0.08;
     const placement: StickerPlacement = {
       uid: nanoid(8),
       id: stickerId,
-      x: 0.5,
-      y: 0.5,
+      x: x ?? Math.max(0.15, Math.min(0.85, 0.5 + stagger)),
+      y: y ?? Math.max(0.15, Math.min(0.85, 0.5 + stagger)),
       scale: 0.9,
       rotate: 0,
     };
@@ -77,15 +108,18 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
     setSelectedStickerUid(placement.uid);
   };
 
-  const updateSticker = (uid: string, patch: Partial<StickerPlacement>) => {
-    onUpdatePreset({
-      ...preset,
-      look: {
-        ...preset.look,
-        stickers: preset.look.stickers.map((s) => (s.uid === uid ? { ...s, ...patch } : s)),
-      },
-    });
-  };
+  const updateSticker = useCallback(
+    (uid: string, patch: Partial<StickerPlacement>) => {
+      onUpdatePreset({
+        ...preset,
+        look: {
+          ...preset.look,
+          stickers: preset.look.stickers.map((s) => (s.uid === uid ? { ...s, ...patch } : s)),
+        },
+      });
+    },
+    [onUpdatePreset, preset]
+  );
 
   const removeSticker = (uid: string) => {
     onUpdatePreset({
@@ -100,13 +134,63 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
 
   const selectedSticker = preset.look.stickers.find((s) => s.uid === selectedStickerUid);
 
-  // Drag sticker directly on preview image
-  const handlePreviewClickToMove = (e: React.MouseEvent<HTMLImageElement>) => {
-    if (!selectedSticker || !previewContainerRef.current) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.max(0.05, Math.min(0.95, (e.clientX - rect.left) / rect.width));
-    const y = Math.max(0.05, Math.min(0.95, (e.clientY - rect.top) / rect.height));
-    updateSticker(selectedSticker.uid, { x, y });
+  const clientToPanelNormalized = useCallback(
+    (clientX: number, clientY: number) => {
+      const rect = sheetStageRef.current?.getBoundingClientRect();
+      if (!rect || rect.width === 0 || rect.height === 0) return { x: 0.5, y: 0.5 };
+      const rawRelX = (clientX - rect.left) / (rect.width * panelWidthFrac);
+      const x = Math.max(0.04, Math.min(0.96, rawRelX));
+      const y = Math.max(0.04, Math.min(0.96, (clientY - rect.top) / rect.height));
+      return { x, y };
+    },
+    [panelWidthFrac]
+  );
+
+  const handleSheetPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const active = interactionRef.current;
+    const rect = sheetStageRef.current?.getBoundingClientRect();
+    if (!active || !rect || rect.width === 0 || rect.height === 0) return;
+
+    if (active.type === 'move') {
+      const dx = (e.clientX - active.startClientX) / (rect.width * panelWidthFrac);
+      const dy = (e.clientY - active.startClientY) / rect.height;
+      updateSticker(active.uid, {
+        x: Math.max(0.04, Math.min(0.96, active.origX + dx)),
+        y: Math.max(0.04, Math.min(0.96, active.origY + dy)),
+      });
+    } else if (active.type === 'resize') {
+      const centerPxX = rect.left + active.origX * panelWidthFrac * rect.width;
+      const centerPxY = rect.top + active.origY * rect.height;
+      const startDist = Math.hypot(active.startClientX - centerPxX, active.startClientY - centerPxY);
+      const currDist = Math.hypot(e.clientX - centerPxX, e.clientY - centerPxY);
+      const ratio = startDist > 6 ? currDist / startDist : 1;
+      const nextScale = Math.max(0.3, Math.min(3.0, Math.round(active.origScale * ratio * 100) / 100));
+      updateSticker(active.uid, { scale: nextScale });
+    } else if (active.type === 'rotate') {
+      const centerPxX = rect.left + active.origX * panelWidthFrac * rect.width;
+      const centerPxY = rect.top + active.origY * rect.height;
+      const deg = Math.round(((Math.atan2(e.clientY - centerPxY, e.clientX - centerPxX) * 180) / Math.PI + 90) / 5) * 5;
+      const wrapped = ((deg + 180) % 360) - 180;
+      updateSticker(active.uid, { rotate: wrapped });
+    }
+  };
+
+  const handleSheetPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (interactionRef.current) {
+      interactionRef.current = null;
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    }
+  };
+
+  const handleSheetDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragOverSheet(false);
+    const stickerId = e.dataTransfer.getData('application/x-photobooth-sticker') || e.dataTransfer.getData('text/plain');
+    if (!stickerId || !STICKERS.some((s) => s.id === stickerId)) return;
+    const { x, y } = clientToPanelNormalized(e.clientX, e.clientY);
+    addSticker(stickerId, x, y);
   };
 
   const applyLayoutOrFitChange = async (nextPreset: Preset) => {
@@ -123,8 +207,25 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
     }
   };
 
-  const currentFit = preset.layout.imageFit ?? (preset.layout.kind === 'duet' ? 'cover' : 'cover');
+  const defaultLayoutByPresetRef = useRef<Record<string, Preset['layout']>>({});
+  if (!defaultLayoutByPresetRef.current[preset.id]) {
+    const builtIn = BUILT_IN_PRESETS.find((b) => b.id === preset.id);
+    defaultLayoutByPresetRef.current[preset.id] = JSON.parse(
+      JSON.stringify(builtIn ? builtIn.layout : preset.layout)
+    ) as Preset['layout'];
+  }
+  const defaultLayout = defaultLayoutByPresetRef.current[preset.id];
+
   const isDuetOrGridDuet = Boolean(duetPairs?.length || preset.layout.kind === 'duet');
+  const currentFit = preset.layout.imageFit ?? 'cover';
+  const defaultFit = defaultLayout.imageFit ?? 'cover';
+  const isAtDefaultLayout =
+    preset.layout.kind === defaultLayout.kind &&
+    preset.layout.paper.w === defaultLayout.paper.w &&
+    preset.layout.paper.h === defaultLayout.paper.h &&
+    preset.layout.paper.unit === defaultLayout.paper.unit &&
+    currentFit === defaultFit;
+
   const layoutChoices: Array<{
     id: string;
     label: string;
@@ -142,6 +243,7 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
         { id: 'std-grid', label: '2×2 Grid (4×6)', kind: 'grid', paper: { w: 4, h: 6, unit: 'in' } },
         { id: 'std-tall', label: '4×8 Tall', kind: 'strip', paper: { w: 4, h: 8, unit: 'in' } },
         { id: 'std-polaroid', label: 'Polaroid', kind: 'polaroid', paper: { w: 4, h: 5, unit: 'in' } },
+        { id: 'std-photocard', label: 'Photocard (55×85)', kind: 'photocard', paper: { w: 55, h: 85, unit: 'mm' } },
       ];
 
   return (
@@ -156,7 +258,6 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
     >
       {/* Left: Sheet Live Preview */}
       <div
-        ref={previewContainerRef}
         className="card-retro"
         style={{
           background: '#14121a',
@@ -171,24 +272,233 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
         }}
       >
         <div style={{ color: 'rgba(255,255,255,0.78)', fontSize: '0.74rem', fontWeight: 700, letterSpacing: '0.06em', marginBottom: 8 }}>
-          {selectedSticker
-            ? 'TAP PREVIEW TO PLACE STICKER'
+          {preset.look.stickers.length > 0 || editTab === 'stickers'
+            ? 'DRAG STICKERS ON SHEET · USE CORNER HANDLE TO RESIZE'
             : 'REVIEW & CUSTOMIZE'}
         </div>
         {previewUrl ? (
-          <img
-            src={previewUrl}
-            alt="Composed photobooth preview"
-            onClick={handlePreviewClickToMove}
+          <div
+            ref={sheetStageRef}
+            onPointerMove={handleSheetPointerMove}
+            onPointerUp={handleSheetPointerEnd}
+            onPointerCancel={handleSheetPointerEnd}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'copy';
+              if (!isDragOverSheet) setIsDragOverSheet(true);
+            }}
+            onDragLeave={() => setIsDragOverSheet(false)}
+            onDrop={handleSheetDrop}
+            onClick={(e) => {
+              if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.sheetBg === '1') {
+                setSelectedStickerUid(null);
+              }
+            }}
             style={{
+              position: 'relative',
+              display: 'inline-block',
               maxHeight: '62dvh',
               maxWidth: '100%',
-              objectFit: 'contain',
               borderRadius: 4,
-              cursor: selectedSticker ? 'crosshair' : 'default',
+              outline: isDragOverSheet ? '3px dashed var(--accent, #c6ff3d)' : 'none',
+              outlineOffset: 4,
               boxShadow: '0 14px 36px rgba(0,0,0,0.5)',
+              touchAction: 'none',
+              userSelect: 'none',
             }}
-          />
+          >
+            <img
+              src={previewUrl}
+              alt="Composed photobooth preview"
+              draggable={false}
+              data-sheet-bg="1"
+              style={{
+                display: 'block',
+                maxHeight: '62dvh',
+                maxWidth: '100%',
+                width: 'auto',
+                height: 'auto',
+                borderRadius: 4,
+                userSelect: 'none',
+              }}
+            />
+
+            {/* Interactive Sticker Layer (Drag, Resize, Rotate) */}
+            {preset.look.stickers.map((st) => {
+              const def = STICKERS.find((d) => d.id === st.id);
+              if (!def) return null;
+              const selected = selectedStickerUid === st.uid;
+              const widthPct = panelWidthFrac * 16 * st.scale;
+              const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(def.svg)}`;
+
+              const renderOverlaySticker = (centerXFrac: number, interactive: boolean) => (
+                <div
+                  key={`${st.uid}-${interactive ? 'main' : 'dup'}`}
+                  role={interactive ? 'button' : undefined}
+                  aria-label={interactive ? `${def.label} sticker — drag to move` : undefined}
+                  onPointerDown={
+                    interactive
+                      ? (e) => {
+                          e.stopPropagation();
+                          setSelectedStickerUid(st.uid);
+                          interactionRef.current = {
+                            type: 'move',
+                            uid: st.uid,
+                            startClientX: e.clientX,
+                            startClientY: e.clientY,
+                            origX: st.x,
+                            origY: st.y,
+                            origScale: st.scale,
+                          };
+                          sheetStageRef.current?.setPointerCapture?.(e.pointerId);
+                        }
+                      : undefined
+                  }
+                  style={{
+                    position: 'absolute',
+                    left: `${centerXFrac * 100}%`,
+                    top: `${st.y * 100}%`,
+                    width: `${widthPct}%`,
+                    aspectRatio: '1 / 1',
+                    transform: `translate(-50%, -50%) rotate(${st.rotate}deg)`,
+                    cursor: interactive ? 'grab' : 'default',
+                    pointerEvents: interactive ? 'auto' : 'none',
+                    opacity: interactive ? 1 : 0.92,
+                    border: interactive && selected ? '2px dashed #c6ff3d' : '2px solid transparent',
+                    borderRadius: 6,
+                    boxShadow: interactive && selected ? '0 0 0 1.5px rgba(17,17,17,0.85)' : undefined,
+                    zIndex: interactive && selected ? 20 : 10,
+                    touchAction: 'none',
+                  }}
+                >
+                  <img
+                    src={svgUrl}
+                    alt={def.label}
+                    draggable={false}
+                    style={{ width: '100%', height: '100%', display: 'block', pointerEvents: 'none' }}
+                  />
+
+                  {interactive && selected ? (
+                    <>
+                      {/* Top Rotate Handle */}
+                      <button
+                        type="button"
+                        aria-label="Drag to rotate sticker"
+                        title="Drag to rotate"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          interactionRef.current = {
+                            type: 'rotate',
+                            uid: st.uid,
+                            startClientX: e.clientX,
+                            startClientY: e.clientY,
+                            origX: st.x,
+                            origY: st.y,
+                            origScale: st.scale,
+                          };
+                          sheetStageRef.current?.setPointerCapture?.(e.pointerId);
+                        }}
+                        style={{
+                          position: 'absolute',
+                          top: -26,
+                          left: '50%',
+                          transform: 'translateX(-50%)',
+                          width: 22,
+                          height: 22,
+                          borderRadius: '50%',
+                          background: '#111111',
+                          color: '#ffffff',
+                          border: '1.5px solid #ffffff',
+                          display: 'grid',
+                          placeItems: 'center',
+                          cursor: 'ew-resize',
+                          padding: 0,
+                          boxShadow: '0 2px 6px rgba(0,0,0,0.45)',
+                        }}
+                      >
+                        <RotateCw size={11} />
+                      </button>
+
+                      {/* Top-Right Delete Handle */}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${def.label} sticker`}
+                        title="Remove sticker"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeSticker(st.uid);
+                        }}
+                        style={{
+                          position: 'absolute',
+                          top: -11,
+                          right: -11,
+                          width: 22,
+                          height: 22,
+                          borderRadius: '50%',
+                          background: '#e11d48',
+                          color: '#ffffff',
+                          border: '1.5px solid #ffffff',
+                          display: 'grid',
+                          placeItems: 'center',
+                          cursor: 'pointer',
+                          padding: 0,
+                          boxShadow: '0 2px 6px rgba(0,0,0,0.45)',
+                        }}
+                      >
+                        <X size={12} />
+                      </button>
+
+                      {/* Bottom-Right Resize Handle */}
+                      <button
+                        type="button"
+                        aria-label="Drag to resize sticker"
+                        title="Drag corner to resize"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          interactionRef.current = {
+                            type: 'resize',
+                            uid: st.uid,
+                            startClientX: e.clientX,
+                            startClientY: e.clientY,
+                            origX: st.x,
+                            origY: st.y,
+                            origScale: st.scale,
+                          };
+                          sheetStageRef.current?.setPointerCapture?.(e.pointerId);
+                        }}
+                        style={{
+                          position: 'absolute',
+                          bottom: -11,
+                          right: -11,
+                          width: 24,
+                          height: 24,
+                          borderRadius: '50%',
+                          background: '#c6ff3d',
+                          color: '#111111',
+                          border: '2px solid #111111',
+                          display: 'grid',
+                          placeItems: 'center',
+                          cursor: 'nwse-resize',
+                          padding: 0,
+                          boxShadow: '0 2px 6px rgba(0,0,0,0.45)',
+                        }}
+                      >
+                        <MoveDiagonal2 size={12} />
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              );
+
+              return (
+                <React.Fragment key={st.uid}>
+                  {renderOverlaySticker(st.x * panelWidthFrac, true)}
+                  {isDuplicateStrip ? renderOverlaySticker(0.5 + st.x * 0.5, false) : null}
+                </React.Fragment>
+              );
+            })}
+          </div>
         ) : (
           <div style={{ color: '#fff' }}>Composing preview...</div>
         )}
@@ -323,13 +633,32 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
               </div>
 
               <div>
-                <div style={{ fontWeight: 700, marginBottom: 6 }}>Sheet Layout & Ratio</div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                  <span style={{ fontWeight: 700 }}>Sheet Layout & Ratio</span>
+                  {!isAtDefaultLayout ? (
+                    <button
+                      type="button"
+                      className="btn btn-lime"
+                      style={{ minHeight: 28, padding: '2px 10px', fontSize: '0.74rem' }}
+                      onClick={() =>
+                        void applyLayoutOrFitChange({
+                          ...preset,
+                          layout: JSON.parse(JSON.stringify(defaultLayout)) as Preset['layout'],
+                        })
+                      }
+                    >
+                      <RotateCcw size={12} />
+                      Reset to Default ({defaultLayout.paper.w}×{defaultLayout.paper.h} {defaultLayout.paper.unit})
+                    </button>
+                  ) : null}
+                </div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   {layoutChoices.map((choice) => {
                     const active =
                       preset.layout.kind === choice.kind &&
                       preset.layout.paper.w === choice.paper.w &&
-                      preset.layout.paper.h === choice.paper.h;
+                      preset.layout.paper.h === choice.paper.h &&
+                      preset.layout.paper.unit === choice.paper.unit;
                     return (
                       <button
                         key={choice.id}
@@ -453,15 +782,21 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
             <>
               <div style={{ fontWeight: 700, fontSize: '0.85rem' }}>
                 <Sticker size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-                Tap a sticker to add, then tap preview to move it:
+                Drag a sticker onto the sheet (or tap to add), then drag to move and use the corner handle to resize:
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(64px, 1fr))', gap: 6 }}>
                 {STICKERS.map((st) => (
                   <button
                     key={st.id}
                     type="button"
-                    title={st.label}
+                    draggable
+                    title={`Drag ${st.label} onto sheet or click to add`}
                     aria-label={`Add ${st.label} sticker`}
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData('application/x-photobooth-sticker', st.id);
+                      e.dataTransfer.setData('text/plain', st.id);
+                      e.dataTransfer.effectAllowed = 'copy';
+                    }}
                     onClick={() => addSticker(st.id)}
                     style={{
                       border: '2px solid var(--ink)',
@@ -470,12 +805,14 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
                       background: '#fff6e9',
                       display: 'grid',
                       placeItems: 'center',
+                      cursor: 'grab',
                     }}
                   >
                     <img
                       src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(st.svg)}`}
                       alt={st.label}
-                      style={{ width: 34, height: 34 }}
+                      draggable={false}
+                      style={{ width: 34, height: 34, pointerEvents: 'none' }}
                     />
                   </button>
                 ))}
@@ -511,12 +848,12 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
                       }}
                     >
                       <label style={{ fontWeight: 700, fontSize: '0.8rem' }}>
-                        Scale ({selectedSticker.scale.toFixed(1)}×)
+                        Size ({selectedSticker.scale.toFixed(2)}×)
                         <input
                           type="range"
-                          min={0.4}
-                          max={2.4}
-                          step={0.1}
+                          min={0.3}
+                          max={3.0}
+                          step={0.05}
                           value={selectedSticker.scale}
                           onChange={(e) =>
                             updateSticker(selectedSticker.uid, { scale: Number(e.target.value) })

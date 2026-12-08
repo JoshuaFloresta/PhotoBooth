@@ -127,12 +127,27 @@ export interface DuetState {
   rightShots: Blob[];
 }
 
+export interface SavedDuetInvite {
+  inviteId: string;
+  inviteUrl: string;
+  presetId: string;
+  presetName: string;
+  seamStyle: SeamStyle;
+  filterId: string;
+  slotAspect: number;
+  lyricCues?: string[];
+  createdAt: number;
+  leftShots: Blob[];
+}
+
 export interface Session {
   id: string;
   presetId: string;
   presetName: string;
   createdAt: number;
   shots: Blob[];
+  presetSnapshot?: Preset;
+  duetPairs?: Array<{ left: Blob; right: Blob }>;
   sheet?: Blob;
   video?: Blob;
   share?: {

@@ -8,6 +8,7 @@ export interface ComposeOptions {
   scale?: number; // 1 = full 300 DPI, 0.35 = preview
   dpi?: number;
   paperOverride?: { w: number; h: number; unit: 'in' | 'mm' };
+  skipStickers?: boolean;
 }
 
 async function sourceToBitmap(src: Blob | HTMLCanvasElement | string): Promise<CanvasImageSource> {
@@ -173,7 +174,8 @@ async function renderSinglePanel(
   preset: Preset,
   sources: CanvasImageSource[],
   panelW: number,
-  panelH: number
+  panelH: number,
+  skipStickers = false
 ): Promise<HTMLCanvasElement> {
   const panel = document.createElement('canvas');
   panel.width = panelW;
@@ -302,15 +304,17 @@ async function renderSinglePanel(
   }
 
   // Render placed stickers
-  for (const st of preset.look.stickers) {
-    const img = await loadStickerImage(st.id);
-    if (!img) continue;
-    const baseSize = panelW * 0.16 * st.scale;
-    ctx.save();
-    ctx.translate(st.x * panelW, st.y * panelH);
-    ctx.rotate((st.rotate * Math.PI) / 180);
-    ctx.drawImage(img, -baseSize / 2, -baseSize / 2, baseSize, baseSize);
-    ctx.restore();
+  if (!skipStickers) {
+    for (const st of preset.look.stickers) {
+      const img = await loadStickerImage(st.id);
+      if (!img) continue;
+      const baseSize = panelW * 0.16 * st.scale;
+      ctx.save();
+      ctx.translate(st.x * panelW, st.y * panelH);
+      ctx.rotate((st.rotate * Math.PI) / 180);
+      ctx.drawImage(img, -baseSize / 2, -baseSize / 2, baseSize, baseSize);
+      ctx.restore();
+    }
   }
 
   return panel;
@@ -342,7 +346,13 @@ export async function composeSheet(
   try {
     if (isDuplicateStrip) {
       const halfW = Math.floor(outW / 2);
-      const singleStrip = await renderSinglePanel(preset, sources, halfW, outH);
+      const singleStrip = await renderSinglePanel(
+        preset,
+        sources,
+        halfW,
+        outH,
+        Boolean(options.skipStickers)
+      );
       const sheet = document.createElement('canvas');
       sheet.width = outW;
       sheet.height = outH;
@@ -363,7 +373,7 @@ export async function composeSheet(
       return sheet;
     }
 
-    return await renderSinglePanel(preset, sources, outW, outH);
+    return await renderSinglePanel(preset, sources, outW, outH, Boolean(options.skipStickers));
   } finally {
     sources.forEach((s) => {
       if (typeof ImageBitmap !== 'undefined' && s instanceof ImageBitmap) {

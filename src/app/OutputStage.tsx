@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { nanoid } from 'nanoid';
+import type { DuetPair } from './useBoothStore';
 import type { AppSettings, Preset, Session } from '../lib/types';
 import { canvasToBlob, composeSheet } from '../features/compose/composeSheet';
 import { PAPER_SIZES } from '../features/compose/layouts';
@@ -29,18 +30,22 @@ import { createShareSession, makeShareQR, type CreatedShare } from '../features/
 interface OutputStageProps {
   preset: Preset;
   shots: Blob[];
+  duetPairs?: DuetPair[] | null;
   recordedVideo: Blob | null;
   settings: AppSettings;
   onSessionSaved: (session: Session) => void;
+  onBackToEdit?: () => void;
   onDoneReset: () => void;
 }
 
 export const OutputStage: React.FC<OutputStageProps> = ({
   preset,
   shots,
+  duetPairs,
   recordedVideo,
   settings,
   onSessionSaved,
+  onBackToEdit,
   onDoneReset,
 }) => {
   const [paperSize, setPaperSize] = useState(preset.layout.paper);
@@ -90,6 +95,8 @@ export const OutputStage: React.FC<OutputStageProps> = ({
             presetName: preset.name,
             createdAt: Date.now(),
             shots,
+            presetSnapshot: JSON.parse(JSON.stringify(adjustedPreset)) as Preset,
+            duetPairs: duetPairs ?? undefined,
             sheet: blob,
             video: recordedVideo ?? undefined,
           });
@@ -99,7 +106,7 @@ export const OutputStage: React.FC<OutputStageProps> = ({
     return () => {
       active = false;
     };
-  }, [preset, shots, paperSize, duplicateForCutting, recordedVideo, onSessionSaved]);
+  }, [preset, shots, duetPairs, paperSize, duplicateForCutting, recordedVideo, onSessionSaved]);
 
   const handleAnimationComplete = useCallback(() => {
     setAnimComplete(true);
@@ -342,7 +349,12 @@ export const OutputStage: React.FC<OutputStageProps> = ({
           </div>
         ) : null}
 
-        <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 4 }}>
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 10, paddingTop: 4, flexWrap: 'wrap' }}>
+          {onBackToEdit ? (
+            <button type="button" className="btn" onClick={onBackToEdit}>
+              Back to Edit
+            </button>
+          ) : null}
           <button type="button" className="btn" onClick={onDoneReset}>
             <RotateCcw size={16} />
             Done · Start New Session

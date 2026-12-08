@@ -24,13 +24,17 @@ describe('Trendy Photobooth Spec Verification (§13)', () => {
     });
   });
 
-  it('provides 8 built-in presets (including Duet Tall and Import Duet), >=6 filters, >=10 frames, >=20 stickers, and >=5 layouts', () => {
-    expect(BUILT_IN_PRESETS).toHaveLength(8);
+  it('provides 16 built-in presets (including Duet Tall, Import Duet, and 8 Holiday presets), >=6 filters, >=18 frames, >=28 stickers, and >=5 layouts', () => {
+    expect(BUILT_IN_PRESETS).toHaveLength(16);
     expect(BUILT_IN_PRESETS.some((p) => p.id === 'duet-tall')).toBe(true);
     expect(BUILT_IN_PRESETS.some((p) => p.id === 'import-duet' && p.layout.duetPartnerSource === 'import')).toBe(true);
+    expect(BUILT_IN_PRESETS.some((p) => p.id === 'holiday-christmas')).toBe(true);
+    expect(BUILT_IN_PRESETS.some((p) => p.id === 'holiday-halloween')).toBe(true);
+    expect(BUILT_IN_PRESETS.some((p) => p.id === 'holiday-newyear')).toBe(true);
+    expect(BUILT_IN_PRESETS.some((p) => p.id === 'holiday-valentines')).toBe(true);
     expect(FILTERS.length).toBeGreaterThanOrEqual(7);
-    expect(FRAMES.length).toBeGreaterThanOrEqual(10);
-    expect(STICKERS.length).toBeGreaterThanOrEqual(20);
+    expect(FRAMES.length).toBeGreaterThanOrEqual(18);
+    expect(STICKERS.length).toBeGreaterThanOrEqual(28);
     expect(BUNDLED_POSES.length).toBeGreaterThanOrEqual(7);
 
     const layoutKinds = new Set(BUILT_IN_PRESETS.map((p) => p.layout.kind));
@@ -102,6 +106,41 @@ describe('Trendy Photobooth Spec Verification (§13)', () => {
     expect(useBoothStore.getState().presets).toHaveLength(initialCount + 1);
     useBoothStore.getState().deletePreset(copy.id);
     expect(useBoothStore.getState().presets).toHaveLength(initialCount);
+  });
+
+  it('restores saved sessions for re-editing and stores reusable left-side duet invites', () => {
+    const fakeShot = new Blob(['shot-1'], { type: 'image/png' });
+    const snapshot = clonePreset(BUILT_IN_PRESETS[1], { id: 'digicam-y2k', name: 'Digicam Y2K' });
+    snapshot.look.caption.text = 'EDITED PAST';
+
+    useBoothStore.getState().loadSessionForEdit({
+      id: 'sess-1',
+      presetId: 'digicam-y2k',
+      presetName: 'Digicam Y2K',
+      createdAt: Date.now(),
+      shots: [fakeShot],
+      presetSnapshot: snapshot,
+    });
+
+    const st = useBoothStore.getState();
+    expect(st.stage).toBe('review');
+    expect(st.shots).toHaveLength(1);
+    expect(st.presets.find((p) => p.id === 'digicam-y2k')?.look.caption.text).toBe('EDITED PAST');
+
+    useBoothStore.getState().addSavedDuetInvite({
+      inviteId: 'inv-left-1',
+      inviteUrl: 'https://example.com/?duet=inv-left-1',
+      presetId: 'duet-split',
+      presetName: 'Duet Split',
+      seamStyle: 'clean',
+      filterId: 'none',
+      slotAspect: 3.1,
+      createdAt: Date.now(),
+      leftShots: [fakeShot],
+    });
+    expect(useBoothStore.getState().savedDuetInvites).toHaveLength(1);
+    useBoothStore.getState().removeSavedDuetInvite('inv-left-1');
+    expect(useBoothStore.getState().savedDuetInvites).toHaveLength(0);
   });
 
   it('aborts sleep immediately when AbortController cancels countdown', async () => {
