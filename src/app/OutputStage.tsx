@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
   FileText,
   Film,
   Printer,
@@ -35,6 +36,7 @@ interface OutputStageProps {
   settings: AppSettings;
   onSessionSaved: (session: Session) => void;
   onBackToEdit?: () => void;
+  doneLabel?: string;
   onDoneReset: () => void;
 }
 
@@ -46,6 +48,7 @@ export const OutputStage: React.FC<OutputStageProps> = ({
   settings,
   onSessionSaved,
   onBackToEdit,
+  doneLabel = 'Done · Start New Session',
   onDoneReset,
 }) => {
   const [paperSize, setPaperSize] = useState(preset.layout.paper);
@@ -55,7 +58,9 @@ export const OutputStage: React.FC<OutputStageProps> = ({
   const [sheetCanvas, setSheetCanvas] = useState<HTMLCanvasElement | null>(null);
   const [sheetPngBlob, setSheetPngBlob] = useState<Blob | null>(null);
   const [sheetDataUrl, setSheetDataUrl] = useState<string | null>(null);
-  const [animComplete, setAnimComplete] = useState(false);
+  const [renderError, setRenderError] = useState<string | null>(null);
+  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+  const [fullImageOpen, setFullImageOpen] = useState(false);
 
   const [shareModal, setShareModal] = useState<{
     share: CreatedShare;
@@ -66,10 +71,13 @@ export const OutputStage: React.FC<OutputStageProps> = ({
   const [shareError, setShareError] = useState<string | null>(null);
 
   const savedSessionRef = React.useRef(false);
+  const onSessionSavedRef = React.useRef(onSessionSaved);
+  onSessionSavedRef.current = onSessionSaved;
 
-  // Render final 300 DPI sheet in parallel with the printer animation (§5.3)
+  // Render final high-res sheet in parallel with the printer animation (300 DPI with 150 DPI mobile memory fallback)
   useEffect(() => {
     let active = true;
+    setRenderError(null);
     const adjustedPreset: Preset = {
       ...preset,
       layout: {
@@ -78,42 +86,60 @@ export const OutputStage: React.FC<OutputStageProps> = ({
         duplicateForCutting,
       },
     };
-    composeSheet(adjustedPreset, shots, { scale: 1, dpi: 300 })
-      .then(async (canvas) => {
-        if (!active) return;
-        const blob = await canvasToBlob(canvas, 'image/png');
-        if (!active) return;
-        setSheetCanvas(canvas);
-        setSheetPngBlob(blob);
-        setSheetDataUrl(canvas.toDataURL('image/png'));
 
-        if (!savedSessionRef.current) {
-          savedSessionRef.current = true;
-          onSessionSaved({
-            id: nanoid(10),
-            presetId: preset.id,
-            presetName: preset.name,
-            createdAt: Date.now(),
-            shots,
-            presetSnapshot: JSON.parse(JSON.stringify(adjustedPreset)) as Preset,
-            duetPairs: duetPairs ?? undefined,
-            sheet: blob,
-            video: recordedVideo ?? undefined,
-          });
-        }
-      })
-      .catch(() => {});
+    const renderSheet = async () => {
+      let canvas: HTMLCanvasElement;
+      try {
+        canvas = await composeSheet(adjustedPreset, shots, { scale: 1, dpi: 300 });
+      } catch {
+        canvas = await composeSheet(adjustedPreset, shots, { scale: 1, dpi: 150 });
+      }
+      if (!active) return;
+      const blob = await canvasToBlob(canvas, 'image/png');
+      if (!active) return;
+      const dataUrl = canvas.toDataURL('image/png');
+      setSheetCanvas(canvas);
+      setSheetPngBlob(blob);
+      setSheetDataUrl(dataUrl);
+
+      if (!savedSessionRef.current) {
+        savedSessionRef.current = true;
+        onSessionSavedRef.current({
+          id: nanoid(10),
+          presetId: preset.id,
+          presetName: preset.name,
+          createdAt: Date.now(),
+          shots,
+          presetSnapshot: JSON.parse(JSON.stringify(adjustedPreset)) as Preset,
+          duetPairs: duetPairs ?? undefined,
+          sheet: blob,
+          video: recordedVideo ?? undefined,
+        });
+      }
+    };
+
+    void renderSheet().catch((err) => {
+      if (active) {
+        setRenderError(
+          err instanceof Error ? err.message : 'Could not render final sheet. Try a smaller paper size.'
+        );
+      }
+    });
+
     return () => {
       active = false;
     };
-  }, [preset, shots, duetPairs, paperSize, duplicateForCutting, recordedVideo, onSessionSaved]);
+  }, [preset, shots, duetPairs, paperSize, duplicateForCutting, recordedVideo]);
 
-  const handleAnimationComplete = useCallback(() => {
-    setAnimComplete(true);
-  }, []);
+  const handleAnimationComplete = useCallback(() => {}, []);
 
-  const ready = Boolean(sheetDataUrl && sheetCanvas && sheetPngBlob && animComplete);
+  const ready = Boolean(sheetDataUrl && sheetCanvas && sheetPngBlob);
   const dateTag = new Date().toISOString().slice(0, 10);
+
+  const triggerSaveFeedback = (msg: string) => {
+    setSaveFeedback(msg);
+    window.setTimeout(() => setSaveFeedback((prev) => (prev === msg ? null : prev)), 4000);
+  };
 
   const effectivePrintPaper =
     duplicateForCutting && preset.layout.kind === 'strip' && paperSize.w === 2 && paperSize.h === 6
@@ -177,7 +203,7 @@ export const OutputStage: React.FC<OutputStageProps> = ({
         onComplete={handleAnimationComplete}
       />
 
-      {/* Action Controls (disabled until render + animation settle) */}
+      {/* Action Controls */}
       <div
         className="card-retro"
         style={{
@@ -186,9 +212,20 @@ export const OutputStage: React.FC<OutputStageProps> = ({
           display: 'flex',
           flexDirection: 'column',
           gap: 12,
-          opacity: ready ? 1 : 0.65,
+          opacity: ready ? 1 : 0.72,
         }}
       >
+        {renderError ? (
+          <div style={{ padding: 10, borderRadius: 10, background: '#ffe4e6', color: '#be123c', fontWeight: 700, fontSize: '0.84rem', textAlign: 'center' }}>
+            {renderError}
+          </div>
+        ) : null}
+
+        {saveFeedback ? (
+          <div style={{ padding: 8, borderRadius: 10, background: '#ecfccb', color: '#365314', fontWeight: 700, fontSize: '0.82rem', textAlign: 'center' }}>
+            {saveFeedback}
+          </div>
+        ) : null}
         {/* Paper Size Picker & Duplicate for cutting */}
         <div
           style={{
@@ -241,23 +278,42 @@ export const OutputStage: React.FC<OutputStageProps> = ({
             type="button"
             disabled={!ready}
             className="btn btn-primary kiosk-target"
-            onClick={() => sheetDataUrl && void printSheet(sheetDataUrl, effectivePrintPaper)}
+            onClick={() => {
+              if (!sheetPngBlob) return;
+              downloadBlob(sheetPngBlob, `photobooth-${dateTag}.png`);
+              triggerSaveFeedback('Saved PNG! On iPhone/in-app browser, you can also tap "Open Full Photo" and press & hold to save.');
+            }}
           >
-            <Printer size={18} />
-            Print Paper
+            <Download size={18} />
+            {ready ? 'Save Photo (PNG)' : 'Preparing Photo...'}
           </button>
 
           <button
             type="button"
             disabled={!ready}
             className="btn btn-lime kiosk-target"
-            onClick={() =>
-              sheetPngBlob &&
-              void shareOrDownload(sheetPngBlob, `photobooth-${dateTag}.png`, 'My photobooth strip')
-            }
+            onClick={async () => {
+              if (!sheetPngBlob) return;
+              const mode = await shareOrDownload(sheetPngBlob, `photobooth-${dateTag}.png`, 'My photobooth strip');
+              if (mode === 'downloaded') {
+                triggerSaveFeedback('Downloaded photo to your device!');
+              } else if (mode === 'shared') {
+                triggerSaveFeedback('Shared photo!');
+              }
+            }}
           >
             <Share2 size={18} />
-            Save / Share Image
+            Share / AirDrop
+          </button>
+
+          <button
+            type="button"
+            disabled={!ready}
+            className="btn kiosk-target"
+            onClick={() => sheetDataUrl && void printSheet(sheetDataUrl, effectivePrintPaper)}
+          >
+            <Printer size={18} />
+            Print
           </button>
 
           {preset.share.qr ? (
@@ -268,7 +324,7 @@ export const OutputStage: React.FC<OutputStageProps> = ({
               onClick={() => void handleShareQr()}
             >
               <QrCode size={18} />
-              {sharing ? 'Creating QR...' : 'Share QR Code'}
+              {sharing ? 'Creating QR...' : 'Share QR'}
             </button>
           ) : null}
         </div>
@@ -280,17 +336,20 @@ export const OutputStage: React.FC<OutputStageProps> = ({
             disabled={!ready}
             className="btn"
             style={{ minHeight: 38, fontSize: '0.84rem' }}
-            onClick={() => sheetPngBlob && downloadBlob(sheetPngBlob, `photobooth-${dateTag}.png`)}
+            onClick={() => setFullImageOpen(true)}
           >
-            <Download size={15} />
-            PNG (300 DPI)
+            <ExternalLink size={15} />
+            Open Full Photo (Press & Hold Save)
           </button>
           <button
             type="button"
             disabled={!ready}
             className="btn"
             style={{ minHeight: 38, fontSize: '0.84rem' }}
-            onClick={() => void handleDownloadJpeg()}
+            onClick={() => {
+              void handleDownloadJpeg();
+              triggerSaveFeedback('Saved JPEG image!');
+            }}
           >
             <Download size={15} />
             JPEG
@@ -357,10 +416,64 @@ export const OutputStage: React.FC<OutputStageProps> = ({
           ) : null}
           <button type="button" className="btn" onClick={onDoneReset}>
             <RotateCcw size={16} />
-            Done · Start New Session
+            {doneLabel}
           </button>
         </div>
       </div>
+
+      {/* Mobile Long-Press / Full Photo Save Modal */}
+      {fullImageOpen && sheetDataUrl ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Full Size Photo"
+          onClick={() => setFullImageOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 75,
+            background: 'rgba(17,17,17,0.88)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 12,
+            padding: 16,
+          }}
+        >
+          <div style={{ color: '#ffffff', fontSize: '0.85rem', fontWeight: 700, textAlign: 'center' }}>
+            Press & hold the photo below to Save to Photos, or tap Download
+          </div>
+          <img
+            src={sheetDataUrl}
+            alt="Full resolution photobooth sheet"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              maxHeight: '76dvh',
+              maxWidth: '94vw',
+              objectFit: 'contain',
+              borderRadius: 8,
+              background: '#ffffff',
+            }}
+          />
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button
+              type="button"
+              className="btn btn-lime"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (sheetPngBlob) downloadBlob(sheetPngBlob, `photobooth-${dateTag}.png`);
+              }}
+            >
+              <Download size={15} />
+              Download PNG
+            </button>
+            <button type="button" className="btn" onClick={() => setFullImageOpen(false)}>
+              Close
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* QR Code Share Modal (§5.5) */}
       {shareModal ? (

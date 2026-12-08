@@ -92,8 +92,8 @@ export const AttractScreen: React.FC<AttractScreenProps> = ({
           </h1>
 
           <p style={{ margin: 0, fontSize: '0.96rem', color: 'var(--ink-soft)', lineHeight: 1.5 }}>
-            Instant black-and-white film strips, split-frame duets with friends or imported
-            images, and instant print or QR sharing.
+            Instant photo strips, holiday themes, drag-and-drop stickers, split-frame duets with
+            friends or imported images, and print or QR sharing.
           </p>
 
           <button

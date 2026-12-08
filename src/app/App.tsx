@@ -344,14 +344,14 @@ export const App: React.FC = () => {
             <button
               type="button"
               className="btn"
-              style={{ minHeight: 38, padding: '4px 10px', fontSize: '0.8rem' }}
+              style={{ minHeight: 38, padding: '4px 12px', fontSize: '0.8rem' }}
               onClick={() => {
                 setGalleryTab('photos');
                 setShowGallery(true);
               }}
             >
               <ImageIcon size={15} />
-              <span>{store.sessions.length}</span>
+              <span>Gallery ({store.sessions.length})</span>
             </button>
           ) : null}
 

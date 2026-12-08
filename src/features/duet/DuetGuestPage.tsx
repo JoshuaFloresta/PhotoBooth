@@ -7,7 +7,7 @@ import { soundEngine } from '../../lib/sound';
 import { sleep } from '../../lib/sleep';
 import { OutputStage } from '../../app/OutputStage';
 import { ReviewEditStage } from '../../app/ReviewEditStage';
-import type { DuetPair } from '../../app/useBoothStore';
+import { useBoothStore, type DuetPair } from '../../app/useBoothStore';
 import { createDemoCameraStream, startCamera } from '../camera/cameraApi';
 import { grabFrame } from '../capture/grabFrame';
 import { buildPreviewCssFilter } from '../compose/filters';
@@ -335,33 +335,93 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
     );
   }
 
+  const handlePartnerSessionSaved = useCallback((session: Parameters<ReturnType<typeof useBoothStore.getState>['addSession']>[0]) => {
+    useBoothStore.getState().addSession({
+      ...session,
+      presetName: `${session.presetName} (Duet)`,
+      duet: { inviteId, role: 'guest' },
+    });
+  }, [inviteId]);
+
+  const partnerHeader = (
+    <header
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+        padding: '8px 14px',
+        background: '#ffffff',
+        borderBottom: '1.5px solid var(--ink)',
+        flexWrap: 'wrap',
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span style={{ fontFamily: 'var(--font-display)', fontWeight: 800, fontSize: '0.96rem' }}>
+          Photobooth · Duet Partner
+        </span>
+      </div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        {(
+          [
+            ['capture', '1. Snap Half'],
+            ['review', '2. Edit'],
+            ['output', '3. Save & Print'],
+          ] as const
+        ).map(([step, label]) => {
+          const disabled = step !== 'capture' && mergedShots.length === 0;
+          return (
+            <button
+              key={step}
+              type="button"
+              disabled={disabled}
+              className={`btn ${guestStage === step ? 'btn-dark' : ''}`}
+              style={{ minHeight: 32, padding: '3px 10px', fontSize: '0.76rem' }}
+              onClick={() => setGuestStage(step)}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    </header>
+  );
+
   // Partner Review & Edit Stage (Retake individual poses, filter, frame, stickers, caption, aspect ratio)
   if (guestStage === 'review') {
     return (
-      <div style={{ height: '100dvh', background: 'var(--paper)', padding: 12, display: 'flex', flexDirection: 'column' }}>
-        <ReviewEditStage
-          preset={guestPreset}
-          shots={mergedShots}
-          duetPairs={duetPairs}
-          recordedVideo={null}
-          onUpdatePreset={(next) => setGuestPreset(next)}
-          onRecomposeDuetShots={(remerged, nextPreset) => {
-            setMergedShots(remerged);
-            setGuestPreset(nextPreset);
-          }}
-          onRetakeSingle={(idx) => handleRetakeSlot(idx)}
-          onRetakeAll={() => {
-            submissionIdRef.current = nanoid(8);
-            setRightShots(new Array(hostShots.length).fill(null));
-            setSingleRetakeIdx(null);
-            setActiveIdx(0);
-            setGuestStage('capture');
-          }}
-          onFinishToOutput={() => {
-            void completeDuetInvite(inviteId, mergedShots, shareApiBaseUrl, submissionIdRef.current).catch(() => {});
-            setGuestStage('output');
-          }}
-        />
+      <div className="booth-shell">
+        {partnerHeader}
+        <main style={{ minHeight: 0, overflow: 'hidden', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ background: '#ecfccb', color: '#365314', border: '1px solid #bef264', borderRadius: 10, padding: '6px 12px', fontSize: '0.8rem', fontWeight: 700, textAlign: 'center' }}>
+            Your half is synced with your friend! Customize your look or tap Print &amp; Export to save.
+          </div>
+          <div style={{ flex: 1, minHeight: 0 }}>
+            <ReviewEditStage
+              preset={guestPreset}
+              shots={mergedShots}
+              duetPairs={duetPairs}
+              recordedVideo={null}
+              onUpdatePreset={(next) => setGuestPreset(next)}
+              onRecomposeDuetShots={(remerged, nextPreset) => {
+                setMergedShots(remerged);
+                setGuestPreset(nextPreset);
+              }}
+              onRetakeSingle={(idx) => handleRetakeSlot(idx)}
+              onRetakeAll={() => {
+                submissionIdRef.current = nanoid(8);
+                setRightShots(new Array(hostShots.length).fill(null));
+                setSingleRetakeIdx(null);
+                setActiveIdx(0);
+                setGuestStage('capture');
+              }}
+              onFinishToOutput={() => {
+                void completeDuetInvite(inviteId, mergedShots, shareApiBaseUrl, submissionIdRef.current).catch(() => {});
+                setGuestStage('output');
+              }}
+            />
+          </div>
+        </main>
       </div>
     );
   }
@@ -369,16 +429,23 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
   // Partner Print & Export Stage
   if (guestStage === 'output') {
     return (
-      <div style={{ height: '100dvh', background: 'var(--paper)', padding: 12, display: 'flex', flexDirection: 'column' }}>
-        <OutputStage
-          preset={guestPreset}
-          shots={mergedShots}
-          duetPairs={duetPairs}
-          recordedVideo={null}
-          settings={{ ...settings, shareApiBaseUrl: shareApiBaseUrl ?? settings.shareApiBaseUrl }}
-          onSessionSaved={() => {}}
-          onDoneReset={() => setGuestStage('review')}
-        />
+      <div className="booth-shell">
+        {partnerHeader}
+        <main style={{ minHeight: 0, overflow: 'hidden', padding: 12, display: 'flex', flexDirection: 'column' }}>
+          <OutputStage
+            preset={guestPreset}
+            shots={mergedShots}
+            duetPairs={duetPairs}
+            recordedVideo={null}
+            settings={{ ...settings, shareApiBaseUrl: shareApiBaseUrl ?? settings.shareApiBaseUrl }}
+            onSessionSaved={handlePartnerSessionSaved}
+            onBackToEdit={() => setGuestStage('review')}
+            doneLabel="Open Main Photobooth"
+            onDoneReset={() => {
+              window.location.href = '/';
+            }}
+          />
+        </main>
       </div>
     );
   }
@@ -389,16 +456,19 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
   const previewFit = (guestPreset.layout.imageFit ?? 'cover') === 'cover' ? 'cover' : 'contain';
 
   return (
-    <div
-      style={{
-        minHeight: '100dvh',
-        background: 'var(--paper)',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-        padding: '12px 16px',
-      }}
-    >
+    <div className="booth-shell">
+      {partnerHeader}
+      <main
+        style={{
+          minHeight: 0,
+          overflowY: 'auto',
+          background: 'var(--paper)',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          padding: '12px 16px',
+        }}
+      >
       <video
         ref={attachGuestCaptureVideo}
         playsInline
@@ -685,6 +755,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
           </button>
         ) : null}
       </div>
+      </main>
     </div>
   );
 };

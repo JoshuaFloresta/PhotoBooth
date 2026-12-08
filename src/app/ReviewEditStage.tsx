@@ -247,15 +247,7 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
       ];
 
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
-        gap: 14,
-        height: '100%',
-        minHeight: 0,
-      }}
-    >
+    <div className="review-edit-grid">
       {/* Left: Sheet Live Preview */}
       <div
         className="card-retro"
@@ -266,7 +258,7 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          minHeight: 280,
+          minHeight: 240,
           overflow: 'hidden',
           position: 'relative',
         }}
@@ -312,9 +304,9 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
               alt="Composed photobooth preview"
               draggable={false}
               data-sheet-bg="1"
+              className="review-edit-preview-img"
               style={{
                 display: 'block',
-                maxHeight: '62dvh',
                 maxWidth: '100%',
                 width: 'auto',
                 height: 'auto',
@@ -530,7 +522,12 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
             [
               ['shots', `Shots (${shots.length})`],
               ['look', 'Filter & Frame'],
-              ['stickers', 'Stickers'],
+              [
+                'stickers',
+                preset.look.stickers.length > 0
+                  ? `Stickers (${preset.look.stickers.length})`
+                  : 'Stickers',
+              ],
               ['text', 'Caption & Date'],
             ] as const
           ).map(([id, label]) => (
