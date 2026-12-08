@@ -448,8 +448,28 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                     prev ? { ...prev, shots: remerged, preset: nextPreset } : prev
                   )
                 }
-                onRetakeSingle={(idx) => onRetakeSession(editing.session, idx)}
-                onRetakeAll={() => onRetakeSession(editing.session, null)}
+                onRetakeSingle={(idx) =>
+                  onRetakeSession(
+                    {
+                      ...editing.session,
+                      shots: editing.shots,
+                      duetPairs: editing.duetPairs ?? undefined,
+                      presetSnapshot: editing.preset,
+                    },
+                    idx
+                  )
+                }
+                onRetakeAll={() =>
+                  onRetakeSession(
+                    {
+                      ...editing.session,
+                      shots: editing.shots,
+                      duetPairs: editing.duetPairs ?? undefined,
+                      presetSnapshot: editing.preset,
+                    },
+                    null
+                  )
+                }
                 onFinishToOutput={() => {
                   void persistEditedSession(false);
                   setEditing((prev) => (prev ? { ...prev, mode: 'output' } : prev));

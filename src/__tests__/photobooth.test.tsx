@@ -143,6 +143,28 @@ describe('Trendy Photobooth Spec Verification (§13)', () => {
     expect(useBoothStore.getState().savedDuetInvites).toHaveLength(0);
   });
 
+  it('preserves remaining shots and duetPairs when retaking a single shot', () => {
+    const s1 = new Blob(['shot-1'], { type: 'image/png' });
+    const s2 = new Blob(['shot-2'], { type: 'image/png' });
+    const s3 = new Blob(['shot-3'], { type: 'image/png' });
+    const s2New = new Blob(['shot-2-new'], { type: 'image/png' });
+    const r1 = new Blob(['right-1'], { type: 'image/png' });
+    const r2 = new Blob(['right-2'], { type: 'image/png' });
+
+    useBoothStore.getState().setShots([s1, s2, s3]);
+    useBoothStore.getState().setDuetPairs([
+      { left: s1, right: r1 },
+      { left: s2, right: r2 },
+    ]);
+
+    useBoothStore.getState().replaceShot(1, s2New);
+    const updated = useBoothStore.getState();
+    expect(updated.shots[0]).toBe(s1);
+    expect(updated.shots[1]).toBe(s2New);
+    expect(updated.shots[2]).toBe(s3);
+    expect(updated.duetPairs?.[1].right).toBe(r2);
+  });
+
   it('aborts sleep immediately when AbortController cancels countdown', async () => {
     const ctrl = new AbortController();
     const p = sleep(5000, ctrl.signal);

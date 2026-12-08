@@ -64,7 +64,8 @@ interface CameraStageProps {
     video: Blob | null,
     duetPairs?: Array<{ left: Blob; right: Blob }> | null
   ) => void;
-  onRetakeCaptured: (index: number, blob: Blob) => void;
+  onRetakeCaptured: (index: number, blob: Blob) => void | Promise<void>;
+  onCancelRetake?: () => void;
   onSaveDuetInvite?: (invite: SavedDuetInvite) => void;
   onOpenSavedDuets?: () => void;
 }
@@ -85,6 +86,7 @@ export const CameraStage: React.FC<CameraStageProps> = ({
   onCountdownChange,
   onCompleteSequence,
   onRetakeCaptured,
+  onCancelRetake,
   onSaveDuetInvite,
   onOpenSavedDuets,
 }) => {
@@ -148,13 +150,16 @@ export const CameraStage: React.FC<CameraStageProps> = ({
 
   useEffect(() => {
     setRecordVideo(preset.capture.recordVideo);
+  }, [preset.capture.recordVideo]);
+
+  useEffect(() => {
     setPoseHidden(false);
     setDuetLeftShots([]);
     setDuetRightShots([]);
     setDuetInvite(null);
     setDuetSide('left');
     setDuetRetakeLeftIdx(null);
-  }, [preset.id, preset.capture.recordVideo, preset.layout.kind, preset.layout.duetPartnerSource]);
+  }, [preset.id, preset.layout.kind, preset.layout.duetPartnerSource]);
 
   useEffect(() => {
     const urls = duetLeftShots.map((b) => URL.createObjectURL(b));
@@ -294,7 +299,7 @@ export const CameraStage: React.FC<CameraStageProps> = ({
   ]);
 
   const baseAspect = useMemo(() => getCaptureAspect(preset), [preset]);
-  const captureAspect = isDuet ? baseAspect / 2 : baseAspect;
+  const captureAspect = preset.layout.kind === 'duet' ? baseAspect / 2 : baseAspect;
 
   const currentPose = useMemo(() => {
     if (poseHidden || preset.poses.mode === 'off') return undefined;
@@ -366,8 +371,12 @@ export const CameraStage: React.FC<CameraStageProps> = ({
 
     const targetSingleIdx = duetRetakeLeftIdx ?? retakeIndex;
     if (isDuet && targetSingleIdx === null) {
-      // Restarting a cancelled/partial sequence clears stale shots so preview & countdown begin cleanly at Pose 1
-      if (duetSide === 'left') {
+      // Restarting a cancelled/partial sequence clears stale shots on that side only
+      // (never clear inserted right images in Import Duet!)
+      if (isImportDuet) {
+        setDuetLeftShots([]);
+        setDuetSide('left');
+      } else if (duetSide === 'left') {
         setDuetLeftShots([]);
       } else {
         setDuetRightShots([]);
@@ -470,7 +479,7 @@ export const CameraStage: React.FC<CameraStageProps> = ({
       onCountdownChange(false);
 
       if (retakeIndex !== null && captured[0]) {
-        onRetakeCaptured(retakeIndex, captured[0]);
+        await onRetakeCaptured(retakeIndex, captured[0]);
         return;
       }
 
@@ -504,6 +513,10 @@ export const CameraStage: React.FC<CameraStageProps> = ({
               onCompleteSequence(merged, videoBlob, pairs);
               return;
             }
+            // Keep duetSide on 'left' so Import Duet waits for imported right images rather than camera right mode
+            setDuetLeftShots(captured);
+            setActiveShotIdx(0);
+            return;
           }
           setDuetLeftShots(captured);
           setDuetSide('right');
@@ -772,7 +785,9 @@ export const CameraStage: React.FC<CameraStageProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span className="chrome-pill" style={{ padding: '4px 12px', fontSize: '0.8rem' }}>
             {retakeIndex !== null
-              ? `Retaking Shot #${retakeIndex + 1}`
+              ? preset.layout.kind === 'duet'
+                ? `Retaking Left Half #${retakeIndex + 1} (Right Half Preserved)`
+                : `Retaking Shot #${retakeIndex + 1}`
               : isDuet
                 ? duetRetakeLeftIdx !== null
                   ? `Retaking Left Pose #${duetRetakeLeftIdx + 1}`
@@ -1719,12 +1734,69 @@ export const CameraStage: React.FC<CameraStageProps> = ({
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
           {isRunning ? (
             <button type="button" className="btn btn-danger kiosk-target" onClick={() => void cancelCapture()}>
               <Square size={16} />
               Cancel (Esc)
             </button>
+          ) : retakeIndex !== null ? (
+            <>
+              {onCancelRetake ? (
+                <button type="button" className="btn" onClick={onCancelRetake}>
+                  Back to Edit
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={!cameraReady}
+                className="btn btn-primary kiosk-target"
+                style={{ minWidth: 210, fontSize: '0.98rem', padding: '10px 24px' }}
+                onClick={() => void triggerShutter()}
+              >
+                <Camera size={18} />
+                {`Snap Retake #${retakeIndex + 1}`}
+              </button>
+            </>
+          ) : isImportDuet && duetRetakeLeftIdx === null && duetLeftShots.length >= duetRows ? (
+            <>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setDuetLeftShots([]);
+                  setActiveShotIdx(0);
+                  setDuetSide('left');
+                }}
+                title="Keep imported right images and retake your left poses"
+              >
+                <RotateCcw size={15} />
+                Retake All Left
+              </button>
+              {duetRightShots.some(Boolean) ? (
+                <button
+                  type="button"
+                  className="btn btn-primary kiosk-target"
+                  style={{ minWidth: 210, fontSize: '0.98rem', padding: '10px 24px' }}
+                  onClick={() => void handleMergeImportDuet()}
+                >
+                  Merge &amp; Edit ({duetRows} Poses) →
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary kiosk-target"
+                  style={{ minWidth: 210, fontSize: '0.98rem', padding: '10px 24px' }}
+                  onClick={() => {
+                    importTargetIdxRef.current = null;
+                    rightImportInputRef.current?.click();
+                  }}
+                >
+                  <ImagePlus size={18} />
+                  Import Right Image(s)
+                </button>
+              )}
+            </>
           ) : (
             <button
               type="button"
@@ -1734,17 +1806,15 @@ export const CameraStage: React.FC<CameraStageProps> = ({
               onClick={() => void triggerShutter()}
             >
               <Camera size={18} />
-              {retakeIndex !== null
-                ? `Snap Retake #${retakeIndex + 1}`
-                : isDuet
-                  ? duetRetakeLeftIdx !== null
-                    ? `Retake Left Pose #${duetRetakeLeftIdx + 1}`
-                    : duetSide === 'left'
-                      ? `Snap Left (${duetRows} Poses)`
-                      : `Snap Right (${duetRows} Poses)`
-                  : activeTimer > 0
-                    ? `Start ${preset.layout.shots}-Shot (${activeTimer}s)`
-                    : 'Snap Now (Space)'}
+              {isDuet
+                ? duetRetakeLeftIdx !== null
+                  ? `Retake Left Pose #${duetRetakeLeftIdx + 1}`
+                  : duetSide === 'left'
+                    ? `Snap Left (${duetRows} Poses)`
+                    : `Snap Right (${duetRows} Poses)`
+                : activeTimer > 0
+                  ? `Start ${preset.layout.shots}-Shot (${activeTimer}s)`
+                  : 'Snap Now (Space)'}
             </button>
           )}
         </div>

@@ -11,7 +11,8 @@ import type { Preset, Session } from '../lib/types';
 import { nanoid } from 'nanoid';
 import { CameraStage } from '../features/camera/CameraStage';
 import { canvasToBlob, composeSheet } from '../features/compose/composeSheet';
-import { checkDuetInviteSubmissions } from '../features/duet/duetApi';
+import { getCaptureAspect } from '../features/compose/layouts';
+import { checkDuetInviteSubmissions, mergeDuet } from '../features/duet/duetApi';
 import { DuetGuestPage } from '../features/duet/DuetGuestPage';
 import { BUILT_IN_PRESETS } from '../features/presets/defaults';
 import { PresetEditor } from '../features/presets/PresetEditor';
@@ -449,8 +450,25 @@ export const App: React.FC = () => {
                   setRetakeIndex(null);
                   store.setStage('review');
                 }}
-                onRetakeCaptured={(idx, blob) => {
-                  store.replaceShot(idx, blob);
+                onRetakeCaptured={async (idx, blob) => {
+                  const existingPair = store.duetPairs?.[idx];
+                  if (existingPair && store.duetPairs) {
+                    const baseAspect = getCaptureAspect(activePreset);
+                    const duetOut = { w: 1200, h: Math.max(360, Math.round(1200 / baseAspect)) };
+                    const seam = activePreset.layout.duetSeam ?? 'clean';
+                    const fit = activePreset.layout.imageFit ?? 'cover';
+                    const merged = await mergeDuet(blob, existingPair.right, duetOut, seam, fit);
+                    const nextPairs = [...store.duetPairs];
+                    nextPairs[idx] = { left: blob, right: existingPair.right };
+                    store.setDuetPairs(nextPairs);
+                    store.replaceShot(idx, merged);
+                  } else {
+                    store.replaceShot(idx, blob);
+                  }
+                  setRetakeIndex(null);
+                  store.setStage('review');
+                }}
+                onCancelRetake={() => {
                   setRetakeIndex(null);
                   store.setStage('review');
                 }}
