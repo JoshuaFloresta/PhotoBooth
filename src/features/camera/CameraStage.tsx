@@ -26,7 +26,12 @@ import { buildPreviewCssFilter } from '../compose/filters';
 import { getCaptureAspect } from '../compose/layouts';
 import { grabFrame } from '../capture/grabFrame';
 import { runSequence } from '../capture/runSequence';
-import { createDuetInvite, mergeDuet, subscribeDuetCompletion } from '../duet/duetApi';
+import {
+  createDuetInvite,
+  DUET_TTL_OPTIONS,
+  mergeDuet,
+  subscribeDuetCompletion,
+} from '../duet/duetApi';
 import { LyricOverlay } from '../lyrics/LyricOverlay';
 import { startRecording, type ActiveRecording } from '../recorder/videoRecorder';
 import { BUNDLED_POSES, resolvePoseById } from '../reference/posePack';
@@ -132,7 +137,13 @@ export const CameraStage: React.FC<CameraStageProps> = ({
   const [duetLeftPreviewUrls, setDuetLeftPreviewUrls] = useState<string[]>([]);
   const [duetRightPreviewUrls, setDuetRightPreviewUrls] = useState<string[]>([]);
   const [duetRetakeLeftIdx, setDuetRetakeLeftIdx] = useState<number | null>(null);
-  const [duetInvite, setDuetInvite] = useState<{ url: string; qrDataUrl: string } | null>(null);
+  const [duetTtlHours, setDuetTtlHours] = useState<number>(24);
+  const [duetInvite, setDuetInvite] = useState<{
+    inviteId: string;
+    url: string;
+    qrDataUrl: string;
+    expiresAt: number;
+  } | null>(null);
   const [savedLeftNotice, setSavedLeftNotice] = useState(false);
 
   useEffect(() => {
@@ -567,16 +578,18 @@ export const CameraStage: React.FC<CameraStageProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeTimer, cancelCapture, isRunning, onSelectTimer, preset.capture.timers, triggerShutter]);
 
-  const handleCreateRemoteDuetInvite = async (openModal = true) => {
+  const handleCreateRemoteDuetInvite = async (openModal = true, ttlOverride?: number) => {
     if (!duetLeftShots.length) return;
+    const ttlHours = ttlOverride ?? duetTtlHours;
     const seamStyle = preset.layout.duetSeam ?? 'clean';
     const lyricCues = preset.lyrics?.cues.map((c) => c.text);
-    const { inviteId, inviteUrl } = await createDuetInvite({
+    const { inviteId, inviteUrl, expiresAt } = await createDuetInvite({
       presetId: preset.id,
       seamStyle,
       filterId: preset.look.filterId,
       slotAspect: baseAspect,
       lyricCues,
+      ttlHours,
       hostShots: duetLeftShots,
       shareApiBaseUrl: settings.shareApiBaseUrl || undefined,
     });
@@ -590,6 +603,9 @@ export const CameraStage: React.FC<CameraStageProps> = ({
       slotAspect: baseAspect,
       lyricCues,
       createdAt: Date.now(),
+      ttlHours,
+      expiresAt,
+      collectedSubmissionIds: [],
       leftShots: duetLeftShots,
     });
     setSavedLeftNotice(true);
@@ -597,7 +613,7 @@ export const CameraStage: React.FC<CameraStageProps> = ({
 
     if (openModal) {
       const qr = await makeShareQR(inviteUrl);
-      setDuetInvite({ url: inviteUrl, qrDataUrl: qr.dataUrl });
+      setDuetInvite({ inviteId, url: inviteUrl, qrDataUrl: qr.dataUrl, expiresAt });
     }
 
     subscribeDuetCompletion(inviteId, settings.shareApiBaseUrl || undefined, (mergedShots) => {
@@ -1337,7 +1353,37 @@ export const CameraStage: React.FC<CameraStageProps> = ({
           <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>
             All {duetRows} left poses captured — hand over or invite a friend:
           </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: '0.76rem',
+                fontWeight: 700,
+              }}
+            >
+              Active:
+              <select
+                aria-label="Duet link active duration"
+                value={duetTtlHours}
+                onChange={(e) => setDuetTtlHours(Number(e.target.value))}
+                style={{
+                  padding: '4px 8px',
+                  borderRadius: 999,
+                  border: '1.5px solid var(--ink)',
+                  background: '#ffffff',
+                  fontSize: '0.76rem',
+                  fontWeight: 600,
+                }}
+              >
+                {DUET_TTL_OPTIONS.map((opt) => (
+                  <option key={opt.hours} value={opt.hours}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <button
               type="button"
               className={`btn ${duetMode === 'same-device' ? 'btn-dark' : ''}`}
@@ -1422,11 +1468,30 @@ export const CameraStage: React.FC<CameraStageProps> = ({
                 <X size={16} />
               </button>
             </div>
-            <p style={{ fontSize: '0.82rem', color: 'var(--ink-soft)', margin: '8px 0 12px', lineHeight: 1.4 }}>
+            <p style={{ fontSize: '0.82rem', color: 'var(--ink-soft)', margin: '8px 0 8px', lineHeight: 1.4 }}>
               {settings.shareApiBaseUrl
-                ? `Receiver sees all ${duetRows} of your poses and captures their half. Updates live when complete.`
-                : `Local-only mode: this link works in another tab on this same browser. Set a Share Backend URL in Settings to send to another phone/device.`}
+                ? `Active until ${new Date(duetInvite.expiresAt).toLocaleString()}. Anyone with this link can take their half and each completion saves to Gallery.`
+                : `Local-only mode: works in another tab on this browser until ${new Date(duetInvite.expiresAt).toLocaleString()}. Set a Share Backend URL in Settings for other devices.`}
             </p>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.76rem', fontWeight: 700 }}>Active for:</span>
+              <select
+                aria-label="Change duet invite active duration"
+                value={duetTtlHours}
+                onChange={(e) => {
+                  const nextHrs = Number(e.target.value);
+                  setDuetTtlHours(nextHrs);
+                  void handleCreateRemoteDuetInvite(true, nextHrs);
+                }}
+                style={{ padding: '4px 8px', borderRadius: 8, border: '1.5px solid var(--ink)', fontSize: '0.78rem', fontWeight: 600 }}
+              >
+                {DUET_TTL_OPTIONS.map((opt) => (
+                  <option key={opt.hours} value={opt.hours}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
             <img
               src={duetInvite.qrDataUrl}
               alt="Duet invite QR code"

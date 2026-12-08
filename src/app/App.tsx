@@ -8,8 +8,12 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { Preset, Session } from '../lib/types';
+import { nanoid } from 'nanoid';
 import { CameraStage } from '../features/camera/CameraStage';
+import { canvasToBlob, composeSheet } from '../features/compose/composeSheet';
+import { checkDuetInviteSubmissions } from '../features/duet/duetApi';
 import { DuetGuestPage } from '../features/duet/DuetGuestPage';
+import { BUILT_IN_PRESETS } from '../features/presets/defaults';
 import { PresetEditor } from '../features/presets/PresetEditor';
 import { PresetPicker } from '../features/presets/PresetPicker';
 import { SharePage } from '../features/share/SharePage';
@@ -144,6 +148,88 @@ export const App: React.FC = () => {
       store.addSession(session);
     }
   };
+
+  const syncSavedDuetReplies = useCallback(async (): Promise<number> => {
+    if (store.settings.kioskMode || !store.savedDuetInvites.length) return 0;
+    let addedCount = 0;
+    for (const inv of store.savedDuetInvites) {
+      if (inv.expiresAt && inv.expiresAt < Date.now()) continue;
+      const submissions = await checkDuetInviteSubmissions(
+        inv.inviteId,
+        store.settings.shareApiBaseUrl || undefined
+      );
+      if (!submissions.length) continue;
+
+      const basePreset =
+        store.presets.find((p) => p.id === inv.presetId) ??
+        BUILT_IN_PRESETS.find((p) => p.id === inv.presetId) ??
+        store.presets[0];
+      const invPreset: Preset = {
+        ...(JSON.parse(JSON.stringify(basePreset)) as Preset),
+        layout: {
+          ...basePreset.layout,
+          duetSeam: inv.seamStyle,
+          shots: submissions[0].mergedShots.length || basePreset.layout.shots,
+        },
+        look: {
+          ...basePreset.look,
+          filterId: inv.filterId || basePreset.look.filterId,
+        },
+      };
+
+      for (const sub of submissions) {
+        if (inv.collectedSubmissionIds?.includes(sub.submissionId)) continue;
+        // Skip duplicating if this invite's first completion was just saved via CameraStage -> OutputStage
+        const alreadySavedManually =
+          submissions.length === 1 &&
+          store.sessions.some(
+            (s) =>
+              !s.submissionId &&
+              Math.abs(s.createdAt - sub.completedAt) < 120_000 &&
+              s.presetId === inv.presetId
+          );
+        if (!alreadySavedManually) {
+          try {
+            const canvas = await composeSheet(invPreset, sub.mergedShots, { scale: 1, dpi: 300 });
+            const sheetBlob = await canvasToBlob(canvas, 'image/png');
+            store.addSession({
+              id: nanoid(10),
+              presetId: invPreset.id,
+              presetName: `${invPreset.name} (Friend)`,
+              createdAt: sub.completedAt || Date.now(),
+              shots: sub.mergedShots,
+              presetSnapshot: invPreset,
+              sheet: sheetBlob,
+              submissionId: sub.submissionId,
+              duet: { inviteId: inv.inviteId, role: 'host' },
+            });
+            addedCount += 1;
+          } catch {
+            // Ignore transient render failure
+          }
+        }
+        store.markDuetSubmissionCollected(inv.inviteId, sub.submissionId);
+      }
+    }
+    return addedCount;
+  }, [store]);
+
+  useEffect(() => {
+    if (!store.hydrated || store.settings.kioskMode || !store.savedDuetInvites.length) return;
+    if (shareId || duetInviteId) return;
+    void syncSavedDuetReplies();
+    const timer = window.setInterval(() => {
+      void syncSavedDuetReplies();
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [
+    duetInviteId,
+    shareId,
+    store.hydrated,
+    store.savedDuetInvites.length,
+    store.settings.kioskMode,
+    syncSavedDuetReplies,
+  ]);
 
   return (
     <div className="booth-shell">
@@ -607,6 +693,7 @@ export const App: React.FC = () => {
           onSaveDuetInvite={(inv) => store.addSavedDuetInvite(inv)}
           onRemoveDuetInvite={(id) => store.removeSavedDuetInvite(id)}
           onClearDuetInvites={() => store.clearSavedDuetInvites()}
+          onSyncDuetReplies={syncSavedDuetReplies}
           onClose={() => setShowGallery(false)}
         />
       ) : null}

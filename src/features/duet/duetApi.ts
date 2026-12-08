@@ -162,6 +162,56 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+export const DUET_TTL_OPTIONS: Array<{ hours: number; label: string }> = [
+  { hours: 0.5, label: '30 mins' },
+  { hours: 2, label: '2 hours' },
+  { hours: 24, label: '24 hours' },
+  { hours: 72, label: '3 days' },
+  { hours: 168, label: '7 days' },
+  { hours: 720, label: '30 days' },
+];
+
+export function formatRemainingTime(expiresAt?: number): string {
+  if (!expiresAt) return 'Active';
+  const diffMs = expiresAt - Date.now();
+  if (diffMs <= 0) return 'Expired';
+  const mins = Math.round(diffMs / 60_000);
+  if (mins < 60) return `Active · ${mins}m left`;
+  const hrs = Math.round(diffMs / 3_600_000);
+  if (hrs < 48) return `Active · ${hrs}h left`;
+  const days = Math.round(diffMs / 86_400_000);
+  return `Active · ${days}d left`;
+}
+
+/**
+ * Extracts the left 50% crop of merged duet images so a previously completed duet
+ * saved in Session Gallery can be re-shared with another friend even without raw duetPairs.
+ */
+export async function extractLeftHalvesFromShots(shots: Blob[]): Promise<Blob[]> {
+  return Promise.all(
+    shots.map(async (blob) => {
+      const src = await blobOrSourceToBitmap(blob);
+      try {
+        const dims = getImageDims(src);
+        const halfW = Math.max(100, Math.floor(dims.w / 2));
+        const h = Math.max(100, dims.h);
+        const c = document.createElement('canvas');
+        c.width = halfW;
+        c.height = h;
+        const ctx = c.getContext('2d')!;
+        ctx.drawImage(src, 0, 0, halfW, h, 0, 0, halfW, h);
+        return await new Promise<Blob>((resolve, reject) => {
+          c.toBlob((out) => (out ? resolve(out) : reject(new Error('Failed to crop left half'))), 'image/png');
+        });
+      } finally {
+        if (typeof ImageBitmap !== 'undefined' && src instanceof ImageBitmap) {
+          src.close();
+        }
+      }
+    })
+  );
+}
+
 export async function createDuetInvite(params: {
   presetId: string;
   seamStyle: SeamStyle;
@@ -169,10 +219,12 @@ export async function createDuetInvite(params: {
   slotAspect?: number;
   lyricCues?: string[];
   hostShots: Blob[];
+  ttlHours?: number;
   shareApiBaseUrl?: string;
-}): Promise<{ inviteId: string; inviteUrl: string }> {
+}): Promise<{ inviteId: string; inviteUrl: string; expiresAt: number }> {
   const inviteId = nanoid(12);
-  const expiresAt = Date.now() + 30 * 60 * 1000; // 30 minutes (§5.6)
+  const ttlHours = Math.max(0.5, Math.min(720, params.ttlHours ?? 24));
+  const expiresAt = Date.now() + ttlHours * 60 * 60 * 1000;
 
   if (params.shareApiBaseUrl) {
     const hostShotDataUrls = await Promise.all(params.hostShots.map(blobToDataUrl));
@@ -186,14 +238,16 @@ export async function createDuetInvite(params: {
         filterId: params.filterId,
         slotAspect: params.slotAspect,
         lyricCues: params.lyricCues,
+        ttlHours,
         hostShots: hostShotDataUrls,
       }),
     });
     if (!res.ok) throw new Error('Failed to create remote duet invite');
-    const data = (await res.json()) as { inviteId: string };
+    const data = (await res.json()) as { inviteId: string; expiresAt?: number };
     return {
       inviteId: data.inviteId,
       inviteUrl: `${window.location.origin}/?duet=${data.inviteId}`,
+      expiresAt: data.expiresAt ?? expiresAt,
     };
   }
 
@@ -214,6 +268,7 @@ export async function createDuetInvite(params: {
   return {
     inviteId,
     inviteUrl: `${window.location.origin}/?duet=${inviteId}`,
+    expiresAt,
   };
 }
 
@@ -230,6 +285,7 @@ export async function fetchDuetInvite(inviteId: string, shareApiBaseUrl?: string
       lyricCues?: string[];
       hostShotUrls: string[];
       completed: boolean;
+      expiresAt?: number;
     };
     const hostShots = await Promise.all(data.hostShotUrls.map((u) => fetch(u).then((r) => r.blob())));
     return { ...data, hostShots };
@@ -242,14 +298,15 @@ export async function fetchDuetInvite(inviteId: string, shareApiBaseUrl?: string
 export async function completeDuetInvite(
   inviteId: string,
   mergedShots: Blob[],
-  shareApiBaseUrl?: string
+  shareApiBaseUrl?: string,
+  submissionId?: string
 ): Promise<void> {
   if (shareApiBaseUrl) {
     const mergedDataUrls = await Promise.all(mergedShots.map(blobToDataUrl));
     const res = await fetch(`${shareApiBaseUrl.replace(/\/$/, '')}/api/duet/${inviteId}/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mergedShots: mergedDataUrls }),
+      body: JSON.stringify({ mergedShots: mergedDataUrls, submissionId }),
     });
     if (!res.ok) throw new Error('Failed to upload merged duet');
     return;
@@ -263,6 +320,50 @@ export async function completeDuetInvite(
     completed: true,
   });
   broadcastDuetUpdate(inviteId);
+}
+
+export async function checkDuetInviteSubmissions(
+  inviteId: string,
+  shareApiBaseUrl?: string
+): Promise<Array<{ submissionId: string; completedAt: number; mergedShots: Blob[] }>> {
+  if (shareApiBaseUrl) {
+    try {
+      const res = await fetch(`${shareApiBaseUrl.replace(/\/$/, '')}/api/duet/${inviteId}/status`);
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        completed: boolean;
+        mergedShotUrls?: string[];
+        submissions?: Array<{ submissionId: string; completedAt: number; mergedShotUrls: string[] }>;
+      };
+      if (Array.isArray(data.submissions) && data.submissions.length > 0) {
+        return Promise.all(
+          data.submissions.map(async (sub) => ({
+            submissionId: sub.submissionId,
+            completedAt: sub.completedAt,
+            mergedShots: await Promise.all(sub.mergedShotUrls.map((u) => fetch(u).then((r) => r.blob()))),
+          }))
+        );
+      }
+      if (data.completed && data.mergedShotUrls?.length) {
+        return [
+          {
+            submissionId: `${inviteId}-single`,
+            completedAt: Date.now(),
+            mergedShots: await Promise.all(data.mergedShotUrls.map((u) => fetch(u).then((r) => r.blob()))),
+          },
+        ];
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  }
+
+  const local = await loadLocalDuetRecord(inviteId);
+  if (local?.completed && local.mergedShots?.length) {
+    return [{ submissionId: `${inviteId}-local`, completedAt: Date.now(), mergedShots: local.mergedShots }];
+  }
+  return [];
 }
 
 export function subscribeDuetCompletion(

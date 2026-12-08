@@ -137,6 +137,9 @@ export interface SavedDuetInvite {
   slotAspect: number;
   lyricCues?: string[];
   createdAt: number;
+  ttlHours?: number;
+  expiresAt?: number;
+  collectedSubmissionIds?: string[];
   leftShots: Blob[];
 }
 
@@ -150,6 +153,7 @@ export interface Session {
   duetPairs?: Array<{ left: Blob; right: Blob }>;
   sheet?: Blob;
   video?: Blob;
+  submissionId?: string;
   share?: {
     id: string;
     url: string;

@@ -146,6 +146,9 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && url.pathname === '/api/duet') {
     const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
     const inviteId = body.inviteId || crypto.randomBytes(9).toString('base64url');
+    const rawTtl = Number(body.ttlHours);
+    const ttlHours = Number.isFinite(rawTtl) ? Math.max(0.5, Math.min(720, rawTtl)) : 24;
+    const expiresAt = Date.now() + ttlHours * 60 * 60 * 1000;
     duets.set(inviteId, {
       inviteId,
       presetId: body.presetId || 'duet-split',
@@ -155,10 +158,11 @@ const server = http.createServer(async (req, res) => {
       lyricCues: Array.isArray(body.lyricCues) ? body.lyricCues : [],
       hostShotUrls: Array.isArray(body.hostShots) ? body.hostShots : [],
       mergedShotUrls: [],
+      submissions: [],
       completed: false,
-      expiresAt: Date.now() + 30 * 60 * 1000,
+      expiresAt,
     });
-    return sendJson(res, 201, { inviteId });
+    return sendJson(res, 201, { inviteId, expiresAt });
   }
 
   // POST /api/duet/:inviteId/complete
@@ -167,9 +171,25 @@ const server = http.createServer(async (req, res) => {
     const rec = duets.get(duetCompleteMatch[1]);
     if (!rec || rec.expiresAt < Date.now()) return sendJson(res, 404, { error: 'Invite expired' });
     const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
-    rec.mergedShotUrls = Array.isArray(body.mergedShots) ? body.mergedShots : [];
+    const urls = Array.isArray(body.mergedShots) ? body.mergedShots : [];
+    const submissionId =
+      typeof body.submissionId === 'string' && body.submissionId
+        ? body.submissionId
+        : crypto.randomBytes(6).toString('base64url');
+    const entry = {
+      submissionId,
+      completedAt: Date.now(),
+      mergedShotUrls: urls,
+    };
+    const existingIdx = rec.submissions.findIndex((s) => s.submissionId === submissionId);
+    if (existingIdx >= 0) {
+      rec.submissions[existingIdx] = entry;
+    } else {
+      rec.submissions.push(entry);
+    }
+    rec.mergedShotUrls = urls;
     rec.completed = true;
-    return sendJson(res, 200, { ok: true });
+    return sendJson(res, 200, { ok: true, submissionId, count: rec.submissions.length });
   }
 
   // GET /api/duet/:inviteId/status
@@ -179,7 +199,9 @@ const server = http.createServer(async (req, res) => {
     if (!rec || rec.expiresAt < Date.now()) return sendJson(res, 404, { error: 'Invite expired' });
     return sendJson(res, 200, {
       completed: rec.completed,
+      expiresAt: rec.expiresAt,
       mergedShotUrls: rec.mergedShotUrls,
+      submissions: rec.submissions,
     });
   }
 
@@ -197,6 +219,7 @@ const server = http.createServer(async (req, res) => {
       lyricCues: rec.lyricCues,
       hostShotUrls: rec.hostShotUrls,
       completed: rec.completed,
+      expiresAt: rec.expiresAt,
     });
   }
 

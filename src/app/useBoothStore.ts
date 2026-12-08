@@ -60,6 +60,7 @@ interface BoothStore {
   updateSession: (sessionId: string, patch: Partial<Session>) => void;
   clearSessions: () => void;
   addSavedDuetInvite: (invite: SavedDuetInvite) => void;
+  markDuetSubmissionCollected: (inviteId: string, submissionId: string) => void;
   removeSavedDuetInvite: (inviteId: string) => void;
   clearSavedDuetInvites: () => void;
   loadSessionForEdit: (session: Session) => void;
@@ -227,7 +228,19 @@ export const useBoothStore = create<BoothStore>((set, get) => ({
   resetSessionCapture: () => set({ shots: [], duetPairs: null, recordedVideo: null }),
 
   addSession: (session) => {
-    const next = [session, ...get().sessions].slice(0, 30);
+    const existing = get().sessions;
+    if (session.submissionId && session.duet?.inviteId) {
+      const match = existing.find(
+        (s) => s.submissionId === session.submissionId && s.duet?.inviteId === session.duet?.inviteId
+      );
+      if (match) {
+        const next = existing.map((s) => (s.id === match.id ? { ...s, ...session, id: match.id } : s));
+        set({ sessions: next });
+        void saveSessionsToDb(next);
+        return;
+      }
+    }
+    const next = [session, ...existing].slice(0, 30);
     set({ sessions: next });
     void saveSessionsToDb(next);
   },
@@ -246,6 +259,17 @@ export const useBoothStore = create<BoothStore>((set, get) => ({
   addSavedDuetInvite: (invite) => {
     const deduped = get().savedDuetInvites.filter((i) => i.inviteId !== invite.inviteId);
     const next = [invite, ...deduped].slice(0, 20);
+    set({ savedDuetInvites: next });
+    void saveSavedDuetInvitesToDb(next);
+  },
+
+  markDuetSubmissionCollected: (inviteId, submissionId) => {
+    const next = get().savedDuetInvites.map((inv) => {
+      if (inv.inviteId !== inviteId) return inv;
+      const existing = inv.collectedSubmissionIds ?? [];
+      if (existing.includes(submissionId)) return inv;
+      return { ...inv, collectedSubmissionIds: [...existing, submissionId] };
+    });
     set({ savedDuetInvites: next });
     void saveSavedDuetInvitesToDb(next);
   },

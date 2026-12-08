@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, RefreshCw, RotateCcw, Square, Star } from 'lucide-react';
+import { nanoid } from 'nanoid';
 import type { AppSettings, Preset, SeamStyle } from '../../lib/types';
 import { DEFAULT_SETTINGS } from '../../lib/storage';
 import { soundEngine } from '../../lib/sound';
@@ -30,6 +31,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const demoStopRef = useRef<(() => void) | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const submissionIdRef = useRef<string>(nanoid(8));
 
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -221,7 +223,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
       setDuetPairs(pairs);
       setMergedShots(mergedBlobs);
       setGuestStage('review');
-      void completeDuetInvite(inviteId, mergedBlobs, shareApiBaseUrl).catch(() => {});
+      void completeDuetInvite(inviteId, mergedBlobs, shareApiBaseUrl, submissionIdRef.current).catch(() => {});
     },
     [guestPreset.layout.duetSeam, guestPreset.layout.imageFit, hostShots, inviteId, shareApiBaseUrl, slotAspect]
   );
@@ -349,13 +351,14 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
           }}
           onRetakeSingle={(idx) => handleRetakeSlot(idx)}
           onRetakeAll={() => {
+            submissionIdRef.current = nanoid(8);
             setRightShots(new Array(hostShots.length).fill(null));
             setSingleRetakeIdx(null);
             setActiveIdx(0);
             setGuestStage('capture');
           }}
           onFinishToOutput={() => {
-            void completeDuetInvite(inviteId, mergedShots, shareApiBaseUrl).catch(() => {});
+            void completeDuetInvite(inviteId, mergedShots, shareApiBaseUrl, submissionIdRef.current).catch(() => {});
             setGuestStage('output');
           }}
         />
