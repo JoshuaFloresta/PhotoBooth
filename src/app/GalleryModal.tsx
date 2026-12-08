@@ -1,16 +1,36 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Download, Edit3, Film, QrCode, RefreshCw, Trash2, X } from 'lucide-react';
-import type { SavedDuetInvite, Session } from '../lib/types';
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Download,
+  Edit3,
+  Film,
+  QrCode,
+  RefreshCw,
+  Save,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { AppSettings, Preset, SavedDuetInvite, Session } from '../lib/types';
+import { canvasToBlob, composeSheet } from '../features/compose/composeSheet';
 import { createDuetInvite } from '../features/duet/duetApi';
 import { downloadBlob } from '../features/export/exportUtils';
+import { BUILT_IN_PRESETS } from '../features/presets/defaults';
 import { makeShareQR } from '../features/share/shareApi';
+import { OutputStage } from './OutputStage';
+import { ReviewEditStage } from './ReviewEditStage';
+import type { DuetPair } from './useBoothStore';
 
 interface GalleryModalProps {
   sessions: Session[];
+  presets: Preset[];
   savedDuetInvites: SavedDuetInvite[];
+  settings: AppSettings;
   shareApiBaseUrl?: string;
   initialTab?: 'photos' | 'duets';
-  onEditSession: (session: Session) => void;
+  onUpdateSession: (sessionId: string, patch: Partial<Session>) => void;
+  onRetakeSession: (session: Session, retakeIndex: number | null) => void;
   onClearAll: () => void;
   onSaveDuetInvite: (invite: SavedDuetInvite) => void;
   onRemoveDuetInvite: (inviteId: string) => void;
@@ -18,12 +38,29 @@ interface GalleryModalProps {
   onClose: () => void;
 }
 
+function buildEditablePreset(session: Session, presets: Preset[]): Preset {
+  const source =
+    session.presetSnapshot ??
+    presets.find((p) => p.id === session.presetId) ??
+    BUILT_IN_PRESETS.find((p) => p.id === session.presetId) ??
+    presets[0] ??
+    BUILT_IN_PRESETS[0];
+  const cloned = JSON.parse(JSON.stringify(source)) as Preset;
+  if (session.shots.length > 0 && cloned.layout.shots !== session.shots.length) {
+    cloned.layout = { ...cloned.layout, shots: session.shots.length };
+  }
+  return cloned;
+}
+
 export const GalleryModal: React.FC<GalleryModalProps> = ({
   sessions,
+  presets,
   savedDuetInvites,
+  settings,
   shareApiBaseUrl,
   initialTab = 'photos',
-  onEditSession,
+  onUpdateSession,
+  onRetakeSession,
   onClearAll,
   onSaveDuetInvite,
   onRemoveDuetInvite,
@@ -36,6 +73,15 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busyInviteId, setBusyInviteId] = useState<string | null>(null);
   const [qrView, setQrView] = useState<{ title: string; url: string; qrDataUrl: string } | null>(null);
+
+  const [editing, setEditing] = useState<{
+    session: Session;
+    preset: Preset;
+    shots: Blob[];
+    duetPairs: DuetPair[] | null;
+    mode: 'edit' | 'output';
+  } | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   useEffect(() => {
     setTab(initialTab);
@@ -110,6 +156,38 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
     }
   };
 
+  const openSessionEditor = (session: Session) => {
+    const shots = session.shots.length > 0 ? session.shots : session.sheet ? [session.sheet] : [];
+    if (!shots.length) return;
+    setEditing({
+      session,
+      preset: buildEditablePreset(session, presets),
+      shots,
+      duetPairs: session.duetPairs ?? null,
+      mode: 'edit',
+    });
+  };
+
+  const persistEditedSession = async (returnToGrid: boolean) => {
+    if (!editing) return;
+    setSavingEdit(true);
+    try {
+      const canvas = await composeSheet(editing.preset, editing.shots, { scale: 1, dpi: 300 });
+      const sheetBlob = await canvasToBlob(canvas, 'image/png');
+      onUpdateSession(editing.session.id, {
+        shots: editing.shots,
+        duetPairs: editing.duetPairs ?? undefined,
+        presetSnapshot: JSON.parse(JSON.stringify(editing.preset)) as Preset,
+        sheet: sheetBlob,
+      });
+      if (returnToGrid) {
+        setEditing(null);
+      }
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   return (
     <div
       role="dialog"
@@ -128,8 +206,9 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
       <div
         className="card-retro"
         style={{
-          width: 'min(820px, 100%)',
-          maxHeight: '88dvh',
+          width: editing ? 'min(1060px, 100%)' : 'min(820px, 100%)',
+          maxHeight: '90dvh',
+          height: editing ? '88dvh' : undefined,
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
@@ -148,46 +227,128 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
             flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className={`btn ${tab === 'photos' ? 'btn-dark' : ''}`}
-              style={{ minHeight: 36, padding: '4px 12px', fontSize: '0.84rem' }}
-              onClick={() => setTab('photos')}
-            >
-              Saved Photos ({sessions.length})
-            </button>
-            <button
-              type="button"
-              className={`btn ${tab === 'duets' ? 'btn-dark' : ''}`}
-              style={{ minHeight: 36, padding: '4px 12px', fontSize: '0.84rem' }}
-              onClick={() => setTab('duets')}
-            >
-              Duet Left Links ({savedDuetInvites.length})
-            </button>
-          </div>
+          {editing ? (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ minHeight: 36, padding: '4px 12px', fontSize: '0.84rem' }}
+                  onClick={() => setEditing(null)}
+                >
+                  <ArrowLeft size={15} />
+                  Back to Gallery
+                </button>
+                <strong style={{ fontFamily: 'var(--font-display)', fontSize: '0.96rem' }}>
+                  {editing.mode === 'output' ? 'Print & Export · ' : 'Editing · '}
+                  {editing.session.presetName}
+                </strong>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {editing.mode === 'edit' ? (
+                  <button
+                    type="button"
+                    disabled={savingEdit}
+                    className="btn btn-lime"
+                    style={{ minHeight: 36, padding: '4px 14px', fontSize: '0.84rem' }}
+                    onClick={() => void persistEditedSession(true)}
+                  >
+                    <Save size={15} />
+                    {savingEdit ? 'Saving...' : 'Save Changes'}
+                  </button>
+                ) : null}
+                <button type="button" className="btn btn-icon" aria-label="Close gallery" onClick={onClose}>
+                  <X size={18} />
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`btn ${tab === 'photos' ? 'btn-dark' : ''}`}
+                  style={{ minHeight: 36, padding: '4px 12px', fontSize: '0.84rem' }}
+                  onClick={() => setTab('photos')}
+                >
+                  Saved Photos ({sessions.length})
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${tab === 'duets' ? 'btn-dark' : ''}`}
+                  style={{ minHeight: 36, padding: '4px 12px', fontSize: '0.84rem' }}
+                  onClick={() => setTab('duets')}
+                >
+                  Duet Left Links ({savedDuetInvites.length})
+                </button>
+              </div>
 
-          <div style={{ display: 'flex', gap: 8 }}>
-            {tab === 'photos' && sessions.length > 0 ? (
-              <button type="button" className="btn btn-danger" onClick={onClearAll}>
-                <Trash2 size={15} />
-                Clear Photos
-              </button>
-            ) : null}
-            {tab === 'duets' && savedDuetInvites.length > 0 ? (
-              <button type="button" className="btn btn-danger" onClick={onClearDuetInvites}>
-                <Trash2 size={15} />
-                Clear Links
-              </button>
-            ) : null}
-            <button type="button" className="btn btn-icon" aria-label="Close gallery" onClick={onClose}>
-              <X size={18} />
-            </button>
-          </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {tab === 'photos' && sessions.length > 0 ? (
+                  <button type="button" className="btn btn-danger" onClick={onClearAll}>
+                    <Trash2 size={15} />
+                    Clear Photos
+                  </button>
+                ) : null}
+                {tab === 'duets' && savedDuetInvites.length > 0 ? (
+                  <button type="button" className="btn btn-danger" onClick={onClearDuetInvites}>
+                    <Trash2 size={15} />
+                    Clear Links
+                  </button>
+                ) : null}
+                <button type="button" className="btn btn-icon" aria-label="Close gallery" onClick={onClose}>
+                  <X size={18} />
+                </button>
+              </div>
+            </>
+          )}
         </div>
 
-        <div style={{ padding: 16, overflowY: 'auto', flex: 1 }}>
-          {tab === 'photos' ? (
+        <div style={{ padding: 16, overflowY: 'auto', flex: 1, minHeight: 0 }}>
+          {editing ? (
+            editing.mode === 'edit' ? (
+              <ReviewEditStage
+                preset={editing.preset}
+                shots={editing.shots}
+                duetPairs={editing.duetPairs}
+                recordedVideo={editing.session.video ?? null}
+                onUpdatePreset={(next) =>
+                  setEditing((prev) => (prev ? { ...prev, preset: next } : prev))
+                }
+                onRecomposeDuetShots={(remerged, nextPreset) =>
+                  setEditing((prev) =>
+                    prev ? { ...prev, shots: remerged, preset: nextPreset } : prev
+                  )
+                }
+                onRetakeSingle={(idx) => onRetakeSession(editing.session, idx)}
+                onRetakeAll={() => onRetakeSession(editing.session, null)}
+                onFinishToOutput={() => {
+                  void persistEditedSession(false);
+                  setEditing((prev) => (prev ? { ...prev, mode: 'output' } : prev));
+                }}
+              />
+            ) : (
+              <OutputStage
+                preset={editing.preset}
+                shots={editing.shots}
+                duetPairs={editing.duetPairs}
+                recordedVideo={editing.session.video ?? null}
+                settings={settings}
+                onSessionSaved={(updated) => {
+                  onUpdateSession(editing.session.id, {
+                    sheet: updated.sheet,
+                    shots: updated.shots,
+                    duetPairs: updated.duetPairs,
+                    presetSnapshot: updated.presetSnapshot,
+                  });
+                }}
+                onBackToEdit={() =>
+                  setEditing((prev) => (prev ? { ...prev, mode: 'edit' } : prev))
+                }
+                onDoneReset={() => setEditing(null)}
+              />
+            )
+          ) : tab === 'photos' ? (
             previews.length === 0 ? (
               <div style={{ textAlign: 'center', padding: 36, fontWeight: 600 }}>
                 No photos captured yet in this session.
@@ -200,68 +361,76 @@ export const GalleryModal: React.FC<GalleryModalProps> = ({
                   gap: 12,
                 }}
               >
-                {previews.map(({ id, url, session }) => (
-                  <div
-                    key={id}
-                    className="card-retro"
-                    style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8, background: '#ffffff' }}
-                  >
-                    {url ? (
-                      <img
-                        src={url}
-                        alt={session.presetName}
-                        style={{
-                          width: '100%',
-                          height: 200,
-                          objectFit: 'contain',
-                          background: '#14121a',
-                          borderRadius: 8,
-                        }}
-                      />
-                    ) : null}
-                    <div style={{ fontSize: '0.78rem', fontWeight: 700 }}>
-                      {session.presetName} · {new Date(session.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                {previews.map(({ id, url, session }) => {
+                  const canEdit = session.shots.length > 0 || Boolean(session.sheet);
+                  return (
+                    <div
+                      key={id}
+                      className="card-retro"
+                      style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8, background: '#ffffff' }}
+                    >
+                      {url ? (
+                        <button
+                          type="button"
+                          onClick={() => openSessionEditor(session)}
+                          title="Click to edit photo"
+                          style={{ padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                        >
+                          <img
+                            src={url}
+                            alt={session.presetName}
+                            style={{
+                              width: '100%',
+                              height: 200,
+                              objectFit: 'contain',
+                              background: '#14121a',
+                              borderRadius: 8,
+                              display: 'block',
+                            }}
+                          />
+                        </button>
+                      ) : null}
+                      <div style={{ fontSize: '0.78rem', fontWeight: 700 }}>
+                        {session.presetName} · {new Date(session.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {canEdit ? (
+                          <button
+                            type="button"
+                            className="btn btn-dark"
+                            style={{ flex: 1, minHeight: 34, padding: '4px 8px', fontSize: '0.76rem' }}
+                            onClick={() => openSessionEditor(session)}
+                          >
+                            <Edit3 size={13} />
+                            Edit
+                          </button>
+                        ) : null}
+                        {session.sheet ? (
+                          <button
+                            type="button"
+                            className="btn btn-lime"
+                            style={{ minHeight: 34, padding: '4px 8px', fontSize: '0.76rem' }}
+                            onClick={() => downloadBlob(session.sheet!, `photobooth-${session.id}.png`)}
+                          >
+                            <Download size={13} />
+                            PNG
+                          </button>
+                        ) : null}
+                        {session.video ? (
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ minHeight: 34, padding: '4px 8px', fontSize: '0.76rem' }}
+                            onClick={() => downloadBlob(session.video!, `photobooth-${session.id}.webm`)}
+                          >
+                            <Film size={13} />
+                            Clip
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {session.shots.length > 0 ? (
-                        <button
-                          type="button"
-                          className="btn btn-dark"
-                          style={{ flex: 1, minHeight: 34, padding: '4px 8px', fontSize: '0.76rem' }}
-                          onClick={() => {
-                            onEditSession(session);
-                            onClose();
-                          }}
-                        >
-                          <Edit3 size={13} />
-                          Edit Photos
-                        </button>
-                      ) : null}
-                      {session.sheet ? (
-                        <button
-                          type="button"
-                          className="btn btn-lime"
-                          style={{ minHeight: 34, padding: '4px 8px', fontSize: '0.76rem' }}
-                          onClick={() => downloadBlob(session.sheet!, `photobooth-${session.id}.png`)}
-                        >
-                          <Download size={13} />
-                          PNG
-                        </button>
-                      ) : null}
-                      {session.video ? (
-                        <button
-                          type="button"
-                          className="btn"
-                          style={{ minHeight: 34, padding: '4px 8px', fontSize: '0.76rem' }}
-                          onClick={() => downloadBlob(session.video!, `photobooth-${session.id}.webm`)}
-                        >
-                          <Film size={13} />
-                          Clip
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )
           ) : savedDuetInvites.length === 0 ? (

@@ -57,6 +57,7 @@ interface BoothStore {
   resetSessionCapture: () => void;
 
   addSession: (session: Session) => void;
+  updateSession: (sessionId: string, patch: Partial<Session>) => void;
   clearSessions: () => void;
   addSavedDuetInvite: (invite: SavedDuetInvite) => void;
   removeSavedDuetInvite: (inviteId: string) => void;
@@ -227,6 +228,12 @@ export const useBoothStore = create<BoothStore>((set, get) => ({
 
   addSession: (session) => {
     const next = [session, ...get().sessions].slice(0, 30);
+    set({ sessions: next });
+    void saveSessionsToDb(next);
+  },
+
+  updateSession: (sessionId, patch) => {
+    const next = get().sessions.map((s) => (s.id === sessionId ? { ...s, ...patch } : s));
     set({ sessions: next });
     void saveSessionsToDb(next);
   },

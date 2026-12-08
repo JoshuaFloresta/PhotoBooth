@@ -590,10 +590,19 @@ export const App: React.FC = () => {
       {showGallery ? (
         <GalleryModal
           sessions={store.sessions}
+          presets={store.presets}
           savedDuetInvites={store.savedDuetInvites}
+          settings={store.settings}
           shareApiBaseUrl={store.settings.shareApiBaseUrl || undefined}
           initialTab={galleryTab}
-          onEditSession={(session) => store.loadSessionForEdit(session)}
+          onUpdateSession={(id, patch) => store.updateSession(id, patch)}
+          onRetakeSession={(session, idx) => {
+            store.loadSessionForEdit(session);
+            setRetakeIndex(idx);
+            if (idx === null) store.resetSessionCapture();
+            store.setStage('cameraReady');
+            setShowGallery(false);
+          }}
           onClearAll={() => store.clearSessions()}
           onSaveDuetInvite={(inv) => store.addSavedDuetInvite(inv)}
           onRemoveDuetInvite={(id) => store.removeSavedDuetInvite(id)}
