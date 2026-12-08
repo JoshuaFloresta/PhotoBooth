@@ -390,7 +390,7 @@ a:focus-visible {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 2px;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: var(--duet-row-aspect, 2.6 / 1);
   background: #141414;
 }
 

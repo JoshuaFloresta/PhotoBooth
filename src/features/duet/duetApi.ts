@@ -51,11 +51,38 @@ function drawContainHalf(
   ctx.drawImage(src, 0, 0, sw0, sh0, x, y, w, h);
 }
 
+function drawCoverHalf(
+  ctx: CanvasRenderingContext2D,
+  src: CanvasImageSource,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+) {
+  const { w: sw0, h: sh0 } = getImageDims(src);
+  if (!sw0 || !sh0) return;
+  const targetRatio = dw / dh;
+  const srcRatio = sw0 / sh0;
+  let sx = 0;
+  let sy = 0;
+  let sw = sw0;
+  let sh = sh0;
+  if (srcRatio > targetRatio) {
+    sw = sh0 * targetRatio;
+    sx = (sw0 - sw) / 2;
+  } else {
+    sh = sw0 / targetRatio;
+    sy = (sh0 - sh) / 2;
+  }
+  ctx.drawImage(src, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
 export async function mergeDuet(
   left: Blob | CanvasImageSource,
   right: Blob | CanvasImageSource,
   out: { w: number; h: number } = { w: 1200, h: 600 },
-  seam: SeamStyle = 'clean'
+  seam: SeamStyle = 'clean',
+  fit: 'contain' | 'cover' = 'cover'
 ): Promise<Blob> {
   const [leftImg, rightImg] = await Promise.all([
     blobOrSourceToBitmap(left),
@@ -68,11 +95,11 @@ export async function mergeDuet(
   const ctx = c.getContext('2d')!;
   const halfW = out.w / 2;
 
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, out.w, out.h);
+  ctx.clearRect(0, 0, out.w, out.h);
 
-  drawContainHalf(ctx, leftImg, 0, 0, halfW, out.h);
-  drawContainHalf(ctx, rightImg, halfW, 0, halfW, out.h);
+  const drawHalf = fit === 'cover' ? drawCoverHalf : drawContainHalf;
+  drawHalf(ctx, leftImg, 0, 0, halfW, out.h);
+  drawHalf(ctx, rightImg, halfW, 0, halfW, out.h);
 
   // Seam overlay
   if (seam === 'line') {
@@ -139,6 +166,7 @@ export async function createDuetInvite(params: {
   presetId: string;
   seamStyle: SeamStyle;
   filterId?: string;
+  slotAspect?: number;
   lyricCues?: string[];
   hostShots: Blob[];
   shareApiBaseUrl?: string;
@@ -156,6 +184,7 @@ export async function createDuetInvite(params: {
         presetId: params.presetId,
         seamStyle: params.seamStyle,
         filterId: params.filterId,
+        slotAspect: params.slotAspect,
         lyricCues: params.lyricCues,
         hostShots: hostShotDataUrls,
       }),
@@ -176,6 +205,7 @@ export async function createDuetInvite(params: {
     presetId: params.presetId,
     seamStyle: params.seamStyle,
     filterId: params.filterId,
+    slotAspect: params.slotAspect,
     lyricCues: params.lyricCues,
     hostShots: params.hostShots,
     completed: false,
@@ -196,6 +226,7 @@ export async function fetchDuetInvite(inviteId: string, shareApiBaseUrl?: string
       presetId: string;
       seamStyle: SeamStyle;
       filterId?: string;
+      slotAspect?: number;
       lyricCues?: string[];
       hostShotUrls: string[];
       completed: boolean;

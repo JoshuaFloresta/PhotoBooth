@@ -24,8 +24,9 @@ describe('Trendy Photobooth Spec Verification (§13)', () => {
     });
   });
 
-  it('provides 7 built-in presets (including Import Duet), >=6 filters, >=10 frames, >=20 stickers, and >=5 layouts', () => {
-    expect(BUILT_IN_PRESETS).toHaveLength(7);
+  it('provides 8 built-in presets (including Duet Tall and Import Duet), >=6 filters, >=10 frames, >=20 stickers, and >=5 layouts', () => {
+    expect(BUILT_IN_PRESETS).toHaveLength(8);
+    expect(BUILT_IN_PRESETS.some((p) => p.id === 'duet-tall')).toBe(true);
     expect(BUILT_IN_PRESETS.some((p) => p.id === 'import-duet' && p.layout.duetPartnerSource === 'import')).toBe(true);
     expect(FILTERS.length).toBeGreaterThanOrEqual(7);
     expect(FRAMES.length).toBeGreaterThanOrEqual(10);

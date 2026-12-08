@@ -133,6 +133,7 @@ export const App: React.FC = () => {
       <DuetGuestPage
         inviteId={duetInviteId}
         shareApiBaseUrl={store.settings.shareApiBaseUrl || undefined}
+        settings={store.settings}
       />
     );
   }
@@ -350,8 +351,9 @@ export const App: React.FC = () => {
                 onCountdownChange={(active) =>
                   store.setStage(active ? 'countdown' : 'cameraReady')
                 }
-                onCompleteSequence={(shots, video) => {
+                onCompleteSequence={(shots, video, pairs) => {
                   store.setShots(shots);
+                  store.setDuetPairs(pairs ?? null);
                   store.setRecordedVideo(video);
                   setRetakeIndex(null);
                   store.setStage('review');
@@ -461,8 +463,13 @@ export const App: React.FC = () => {
             <ReviewEditStage
               preset={activePreset}
               shots={store.shots}
+              duetPairs={store.duetPairs}
               recordedVideo={store.recordedVideo}
               onUpdatePreset={(p) => store.updatePreset(p)}
+              onRecomposeDuetShots={(remerged, nextPreset) => {
+                store.setShots(remerged);
+                store.updatePreset(nextPreset);
+              }}
               onRetakeSingle={(idx) => {
                 setRetakeIndex(idx);
                 store.setStage('cameraReady');

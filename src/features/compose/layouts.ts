@@ -11,6 +11,8 @@ export interface PaperSizeOption {
 export const PAPER_SIZES: PaperSizeOption[] = [
   { id: '2x6', label: '2×6 in (Strip)', w: 2, h: 6, unit: 'in' },
   { id: '4x6', label: '4×6 in (Postcard)', w: 4, h: 6, unit: 'in' },
+  { id: '6x4', label: '6×4 in (Landscape)', w: 6, h: 4, unit: 'in' },
+  { id: '4x8', label: '4×8 in (Tall · Square Halves)', w: 4, h: 8, unit: 'in' },
   { id: '5x7', label: '5×7 in', w: 5, h: 7, unit: 'in' },
   { id: 'photocard', label: '55×85 mm (Photocard)', w: 55, h: 85, unit: 'mm' },
   { id: 'a6', label: 'A6 (105×148 mm)', w: 105, h: 148, unit: 'mm' },
@@ -37,29 +39,26 @@ export function paperToPixels(
 
 export function getCaptureAspect(preset: Preset): number {
   const { kind, shots, paper } = preset.layout;
-  const dim = paperToPixels(paper, 100);
-  const pad = preset.layout.padding;
-  const gap = preset.layout.gap;
-  const captionH = Math.round(dim.h * 0.11);
-
   if (kind === 'polaroid') return 1;
   if (kind === 'photocard') return 0.72;
-  if (kind === 'single') {
-    const aw = Math.max(10, dim.w - pad * 2);
-    const ah = Math.max(10, dim.h - pad * 2 - captionH);
-    return aw / ah;
-  }
-  if (kind === 'grid') {
-    const cols = shots <= 2 ? 1 : 2;
-    const rows = Math.ceil(shots / cols);
-    const aw = (dim.w - pad * 2 - gap * (cols - 1)) / cols;
-    const ah = (dim.h - pad * 2 - captionH - gap * (rows - 1)) / rows;
-    return aw / ah;
-  }
-  // strip or duet
-  const aw = dim.w - pad * 2;
-  const ah = (dim.h - pad * 2 - captionH - gap * (shots - 1)) / Math.max(1, shots);
-  return Math.max(0.55, Math.min(1.8, aw / ah));
+
+  const dim = paperToPixels(paper, 100);
+  const hasCaptionOrStamp = Boolean(preset.look.caption.text.trim() || preset.look.caption.dateStamp);
+  const paddingRatio = Math.max(0.03, Math.min(0.14, preset.layout.padding / 400));
+  const gapRatio = Math.max(0.015, Math.min(0.08, preset.layout.gap / 400));
+
+  const { slots } = computeLayoutSlots(
+    kind,
+    shots,
+    dim.w,
+    dim.h,
+    paddingRatio,
+    gapRatio,
+    hasCaptionOrStamp
+  );
+  const first = slots[0];
+  if (!first || !first.h) return 1;
+  return first.w / first.h;
 }
 
 export function computeLayoutSlots(

@@ -144,6 +144,7 @@ export interface LocalDuetRecord {
   presetId: string;
   seamStyle: string;
   filterId?: string;
+  slotAspect?: number;
   lyricCues?: string[];
   hostShots: Blob[];
   mergedShots?: Blob[];

@@ -1,43 +1,54 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, Download, RefreshCw, RotateCcw, Share2, Star } from 'lucide-react';
-import type { SeamStyle } from '../../lib/types';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Camera, RefreshCw, RotateCcw, Square, Star } from 'lucide-react';
+import type { AppSettings, Preset, SeamStyle } from '../../lib/types';
+import { DEFAULT_SETTINGS } from '../../lib/storage';
 import { soundEngine } from '../../lib/sound';
 import { sleep } from '../../lib/sleep';
+import { OutputStage } from '../../app/OutputStage';
+import { ReviewEditStage } from '../../app/ReviewEditStage';
+import type { DuetPair } from '../../app/useBoothStore';
 import { createDemoCameraStream, startCamera } from '../camera/cameraApi';
 import { grabFrame } from '../capture/grabFrame';
-import { composeSheet, canvasToBlob } from '../compose/composeSheet';
 import { buildPreviewCssFilter } from '../compose/filters';
-import { downloadBlob, shareOrDownload } from '../export/exportUtils';
+import { getCaptureAspect } from '../compose/layouts';
 import { BUILT_IN_PRESETS } from '../presets/defaults';
-import { PrinterAnimation } from '../print/PrinterAnimation';
 import { completeDuetInvite, fetchDuetInvite, mergeDuet } from './duetApi';
 
 interface DuetGuestPageProps {
   inviteId: string;
   shareApiBaseUrl?: string;
+  settings?: AppSettings;
 }
 
 export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
   inviteId,
   shareApiBaseUrl,
+  settings = DEFAULT_SETTINGS,
 }) => {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const captureVideoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const captureVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const demoStopRef = useRef<(() => void) | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
-  const [seamStyle, setSeamStyle] = useState<SeamStyle>('clean');
-  const [filterId, setFilterId] = useState<string>('none');
+  const [guestStage, setGuestStage] = useState<'capture' | 'review' | 'output'>('capture');
+
+  const [guestPreset, setGuestPreset] = useState<Preset>(() => {
+    const base = BUILT_IN_PRESETS.find((p) => p.id === 'duet-split') ?? BUILT_IN_PRESETS[0];
+    return JSON.parse(JSON.stringify(base)) as Preset;
+  });
   const [lyricCues, setLyricCues] = useState<string[]>([]);
   const [hostShots, setHostShots] = useState<Blob[]>([]);
   const [hostUrls, setHostUrls] = useState<string[]>([]);
   const [rightShots, setRightShots] = useState<Array<Blob | null>>([]);
   const [rightUrls, setRightUrls] = useState<Array<string | null>>([]);
+  const [mergedShots, setMergedShots] = useState<Blob[]>([]);
+  const [duetPairs, setDuetPairs] = useState<DuetPair[]>([]);
 
   const [activeIdx, setActiveIdx] = useState(0);
+  const [singleRetakeIdx, setSingleRetakeIdx] = useState<number | null>(null);
   const [timerSec, setTimerSec] = useState(3);
   const [countdownNum, setCountdownNum] = useState<number | null>(null);
   const [capturing, setCapturing] = useState(false);
@@ -46,48 +57,74 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
   const [camError, setCamError] = useState<string | null>(null);
   const [isDemoCam, setIsDemoCam] = useState(false);
 
-  // Completed print output
-  const [finalStripUrl, setFinalStripUrl] = useState<string | null>(null);
-  const [finalStripBlob, setFinalStripBlob] = useState<Blob | null>(null);
-  const [printAnimDone, setPrintAnimDone] = useState(false);
-
   const bindStreamToVideos = useCallback(async (stream: MediaStream) => {
     if (captureVideoRef.current) {
-      captureVideoRef.current.srcObject = stream;
+      if (captureVideoRef.current.srcObject !== stream) {
+        captureVideoRef.current.srcObject = stream;
+      }
       await captureVideoRef.current.play().catch(() => {});
     }
     if (videoRef.current) {
-      videoRef.current.srcObject = stream;
+      if (videoRef.current.srcObject !== stream) {
+        videoRef.current.srcObject = stream;
+      }
       await videoRef.current.play().catch(() => {});
     }
   }, []);
 
-  const startGuestCamera = useCallback(async (forceDemo = false) => {
-    demoStopRef.current?.();
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    setCamError(null);
-    setCamReady(false);
-
-    if (forceDemo) {
-      const demo = createDemoCameraStream();
-      streamRef.current = demo.stream;
-      demoStopRef.current = demo.stop;
-      setIsDemoCam(true);
-      await bindStreamToVideos(demo.stream);
-      setCamReady(true);
-      return;
+  const attachGuestCaptureVideo = useCallback((el: HTMLVideoElement | null) => {
+    captureVideoRef.current = el;
+    if (el && streamRef.current) {
+      if (el.srcObject !== streamRef.current) {
+        el.srcObject = streamRef.current;
+      }
+      if (el.paused) {
+        void el.play().catch(() => {});
+      }
     }
+  }, []);
 
-    try {
-      setIsDemoCam(false);
-      const stream = await startCamera({ facingMode: 'user' });
-      streamRef.current = stream;
-      await bindStreamToVideos(stream);
-      setCamReady(true);
-    } catch {
-      setCamError('Camera permission needed to take your half.');
+  const attachGuestPreviewVideo = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el;
+    if (el && streamRef.current) {
+      if (el.srcObject !== streamRef.current) {
+        el.srcObject = streamRef.current;
+      }
+      if (el.paused) {
+        void el.play().catch(() => {});
+      }
     }
-  }, [bindStreamToVideos]);
+  }, []);
+
+  const startGuestCamera = useCallback(
+    async (forceDemo = false) => {
+      demoStopRef.current?.();
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      setCamError(null);
+      setCamReady(false);
+
+      if (forceDemo) {
+        const demo = createDemoCameraStream();
+        streamRef.current = demo.stream;
+        demoStopRef.current = demo.stop;
+        setIsDemoCam(true);
+        await bindStreamToVideos(demo.stream);
+        setCamReady(true);
+        return;
+      }
+
+      try {
+        setIsDemoCam(false);
+        const stream = await startCamera({ facingMode: 'user' });
+        streamRef.current = stream;
+        await bindStreamToVideos(stream);
+        setCamReady(true);
+      } catch {
+        setCamError('Camera permission needed to take your half.');
+      }
+    },
+    [bindStreamToVideos]
+  );
 
   useEffect(() => {
     let active = true;
@@ -101,10 +138,26 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
           setLoading(false);
           return;
         }
+        const matched =
+          BUILT_IN_PRESETS.find((p) => p.id === inv.presetId) ??
+          BUILT_IN_PRESETS.find((p) => p.id === 'duet-split') ??
+          BUILT_IN_PRESETS[0];
+        const cloned = JSON.parse(JSON.stringify(matched)) as Preset;
+        cloned.layout = {
+          ...cloned.layout,
+          shots: inv.hostShots.length,
+          duetSeam: (inv.seamStyle as SeamStyle) || cloned.layout.duetSeam || 'clean',
+          ...(typeof inv.slotAspect === 'number' && inv.slotAspect < 2.4 && inv.hostShots.length >= 4
+            ? { paper: { w: 4, h: 8, unit: 'in' as const } }
+            : {}),
+        };
+        cloned.look = {
+          ...cloned.look,
+          filterId: inv.filterId || cloned.look.filterId || 'none',
+        };
+        setGuestPreset(cloned);
         setHostShots(inv.hostShots);
         setRightShots(new Array(inv.hostShots.length).fill(null));
-        setSeamStyle((inv.seamStyle as SeamStyle) || 'clean');
-        setFilterId(inv.filterId || 'none');
         setLyricCues(inv.lyricCues || []);
         setLoading(false);
         void startGuestCamera();
@@ -136,52 +189,76 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
     return () => urls.forEach((u) => u && URL.revokeObjectURL(u));
   }, [rightShots]);
 
-  // Attach stream whenever activeIdx moves video element or captureVideoRef mounts
+  // Attach and resume stream whenever activeIdx moves video element, stage returns to capture, or after cancel
   useEffect(() => {
-    if (captureVideoRef.current && streamRef.current && captureVideoRef.current.srcObject !== streamRef.current) {
-      captureVideoRef.current.srcObject = streamRef.current;
-      void captureVideoRef.current.play().catch(() => {});
+    if (guestStage !== 'capture') return;
+    const hasLiveTrack =
+      streamRef.current?.getVideoTracks().some((t) => t.readyState === 'live') ?? false;
+    if (!loading && !camError && camReady && !hasLiveTrack) {
+      void startGuestCamera(isDemoCam);
+      return;
     }
-    if (videoRef.current && streamRef.current && videoRef.current.srcObject !== streamRef.current) {
-      videoRef.current.srcObject = streamRef.current;
-      void videoRef.current.play().catch(() => {});
+    if (streamRef.current) {
+      void bindStreamToVideos(streamRef.current);
     }
-  }, [activeIdx, camReady, rightShots, loading]);
+  }, [activeIdx, bindStreamToVideos, camError, camReady, capturing, guestStage, isDemoCam, loading, rightShots, singleRetakeIdx, startGuestCamera]);
 
-  const finishAndPrint = useCallback(
+  const slotAspect = useMemo(() => getCaptureAspect(guestPreset), [guestPreset]);
+  const halfAspect = slotAspect / 2;
+
+  const mergeAndEnterReview = useCallback(
     async (capturedRight: Blob[]) => {
+      const pairs: DuetPair[] = hostShots.map((leftBlob, i) => ({
+        left: leftBlob,
+        right: capturedRight[i] ?? capturedRight[0],
+      }));
+      const out = { w: 1200, h: Math.max(360, Math.round(1200 / slotAspect)) };
+      const seam = guestPreset.layout.duetSeam ?? 'clean';
+      const fit = guestPreset.layout.imageFit ?? 'cover';
       const mergedBlobs = await Promise.all(
-        hostShots.map((leftBlob, i) =>
-          mergeDuet(leftBlob, capturedRight[i] ?? capturedRight[0], { w: 1200, h: 420 }, seamStyle)
-        )
+        pairs.map((p) => mergeDuet(p.left, p.right, out, seam, fit))
       );
-      await completeDuetInvite(inviteId, mergedBlobs, shareApiBaseUrl);
-
-      // Compose full B&W vertical duet strip for sleek printer animation
-      const duetPreset = BUILT_IN_PRESETS.find((p) => p.id === 'duet-split') ?? BUILT_IN_PRESETS[0];
-      const stripPreset = {
-        ...duetPreset,
-        layout: { ...duetPreset.layout, shots: mergedBlobs.length, duetSeam: seamStyle },
-        look: { ...duetPreset.look, filterId },
-      };
-      const sheet = await composeSheet(stripPreset, mergedBlobs, { scale: 1, dpi: 300 });
-      const sheetBlob = await canvasToBlob(sheet, 'image/png');
-      setFinalStripBlob(sheetBlob);
-      setFinalStripUrl(sheet.toDataURL('image/png'));
+      setDuetPairs(pairs);
+      setMergedShots(mergedBlobs);
+      setGuestStage('review');
+      void completeDuetInvite(inviteId, mergedBlobs, shareApiBaseUrl).catch(() => {});
     },
-    [filterId, hostShots, inviteId, seamStyle, shareApiBaseUrl]
+    [guestPreset.layout.duetSeam, guestPreset.layout.imageFit, hostShots, inviteId, shareApiBaseUrl, slotAspect]
   );
 
+  const handleCancelGuestCapture = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setCapturing(false);
+    setCountdownNum(null);
+    const firstMissing = rightShots.findIndex((s) => !s);
+    setActiveIdx(singleRetakeIdx ?? (firstMissing >= 0 ? firstMissing : 0));
+    if (streamRef.current) {
+      void bindStreamToVideos(streamRef.current);
+    }
+  };
+
   const handleRunSequence = async () => {
-    if (!captureVideoRef.current || !camReady || capturing) return;
+    if (!camReady || capturing) return;
+    const hasLiveTrack =
+      streamRef.current?.getVideoTracks().some((t) => t.readyState === 'live') ?? false;
+    if (!hasLiveTrack) {
+      await startGuestCamera(isDemoCam);
+    }
+    if (!captureVideoRef.current || !streamRef.current) return;
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setCapturing(true);
 
     const nextRight = [...rightShots];
+    const indices =
+      singleRetakeIdx !== null
+        ? [singleRetakeIdx]
+        : hostShots.map((_, i) => i).filter((i) => !nextRight[i]);
+
     try {
-      for (let i = 0; i < hostShots.length; i++) {
-        if (nextRight[i]) continue;
+      for (let step = 0; step < indices.length; step++) {
+        const i = indices[step];
         setActiveIdx(i);
 
         for (let n = timerSec; n > 0; n--) {
@@ -195,20 +272,21 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
         window.setTimeout(() => setShowFlash(false), 320);
         soundEngine.playShutter();
 
-        const frame = grabFrame(captureVideoRef.current, { aspect: 0.88, mirror: true });
+        const frame = grabFrame(captureVideoRef.current, { aspect: halfAspect, mirror: true });
         const blob = await new Promise<Blob>((res, rej) =>
           frame.toBlob((b) => (b ? res(b) : rej(new Error('encode failed'))), 'image/png')
         );
         nextRight[i] = blob;
         setRightShots([...nextRight]);
 
-        if (i < hostShots.length - 1) {
+        if (step < indices.length - 1) {
           await sleep(1200, ctrl.signal);
         }
       }
 
+      setSingleRetakeIdx(null);
       if (nextRight.every(Boolean)) {
-        await finishAndPrint(nextRight as Blob[]);
+        await mergeAndEnterReview(nextRight as Blob[]);
       }
     } catch (err) {
       if (!(err instanceof DOMException && err.name === 'AbortError')) {
@@ -225,7 +303,9 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
     const next = [...rightShots];
     next[idx] = null;
     setRightShots(next);
+    setSingleRetakeIdx(idx);
     setActiveIdx(idx);
+    setGuestStage('capture');
   };
 
   if (loading) {
@@ -253,54 +333,56 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
     );
   }
 
-  // After capturing all poses: show minimal wall-printer output
-  if (finalStripUrl) {
+  // Partner Review & Edit Stage (Retake individual poses, filter, frame, stickers, caption, aspect ratio)
+  if (guestStage === 'review') {
     return (
-      <div
-        style={{
-          minHeight: '100dvh',
-          background: 'var(--paper)',
-          padding: 20,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 18,
-        }}
-      >
-        <PrinterAnimation
-          imageUrl={finalStripUrl}
-          soundEnabled
-          onComplete={() => setPrintAnimDone(true)}
+      <div style={{ height: '100dvh', background: 'var(--paper)', padding: 12, display: 'flex', flexDirection: 'column' }}>
+        <ReviewEditStage
+          preset={guestPreset}
+          shots={mergedShots}
+          duetPairs={duetPairs}
+          recordedVideo={null}
+          onUpdatePreset={(next) => setGuestPreset(next)}
+          onRecomposeDuetShots={(remerged, nextPreset) => {
+            setMergedShots(remerged);
+            setGuestPreset(nextPreset);
+          }}
+          onRetakeSingle={(idx) => handleRetakeSlot(idx)}
+          onRetakeAll={() => {
+            setRightShots(new Array(hostShots.length).fill(null));
+            setSingleRetakeIdx(null);
+            setActiveIdx(0);
+            setGuestStage('capture');
+          }}
+          onFinishToOutput={() => {
+            void completeDuetInvite(inviteId, mergedShots, shareApiBaseUrl).catch(() => {});
+            setGuestStage('output');
+          }}
         />
+      </div>
+    );
+  }
 
-        {printAnimDone && finalStripBlob ? (
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-            <button
-              type="button"
-              className="btn btn-primary kiosk-target"
-              onClick={() => downloadBlob(finalStripBlob, `duet-${inviteId}.png`)}
-            >
-              <Download size={17} />
-              Download Strip
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void shareOrDownload(finalStripBlob, `duet-${inviteId}.png`, 'Our Duet Strip')}
-            >
-              <Share2 size={17} />
-              Share
-            </button>
-          </div>
-        ) : null}
+  // Partner Print & Export Stage
+  if (guestStage === 'output') {
+    return (
+      <div style={{ height: '100dvh', background: 'var(--paper)', padding: 12, display: 'flex', flexDirection: 'column' }}>
+        <OutputStage
+          preset={guestPreset}
+          shots={mergedShots}
+          recordedVideo={null}
+          settings={{ ...settings, shareApiBaseUrl: shareApiBaseUrl ?? settings.shareApiBaseUrl }}
+          onSessionSaved={() => {}}
+          onDoneReset={() => setGuestStage('review')}
+        />
       </div>
     );
   }
 
   const total = hostShots.length;
   const activeCue = lyricCues[activeIdx] || '';
-  const filterCss = buildPreviewCssFilter(filterId, 100);
+  const filterCss = buildPreviewCssFilter(guestPreset.look.filterId, 100);
+  const previewFit = (guestPreset.layout.imageFit ?? 'cover') === 'cover' ? 'cover' : 'contain';
 
   return (
     <div
@@ -314,7 +396,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
       }}
     >
       <video
-        ref={captureVideoRef}
+        ref={attachGuestCaptureVideo}
         playsInline
         muted
         autoPlay
@@ -343,18 +425,25 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
         </div>
 
         {/* Center Full N-Row Vertical Strip */}
-        <div className="duet-strip-frame" aria-label="Duet pose strip">
+        <div
+          className="duet-strip-frame"
+          aria-label="Duet pose strip"
+          style={{ ['--duet-row-aspect' as string]: String(slotAspect) }}
+        >
           {hostUrls.map((leftUrl, idx) => {
             const rightUrl = rightUrls[idx];
-            const isActiveSlot = idx === activeIdx && !rightUrl;
+            const isActiveSlot =
+              singleRetakeIdx !== null
+                ? idx === singleRetakeIdx && !rightUrl
+                : idx === activeIdx && !rightUrl;
             return (
               <div key={idx} className="duet-strip-row">
-                {/* Sender's Left Half (all poses visible for receiver to match) */}
+                {/* Sender's Left Half */}
                 <div className="duet-half-cell" style={{ background: '#ffffff' }}>
                   <img
                     src={leftUrl}
                     alt={`Partner pose ${idx + 1}`}
-                    style={{ width: '100%', height: '100%', objectFit: 'contain', filter: filterCss }}
+                    style={{ width: '100%', height: '100%', objectFit: previewFit, filter: filterCss }}
                   />
                 </div>
 
@@ -371,7 +460,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
                       <img
                         src={rightUrl}
                         alt={`Your pose ${idx + 1}`}
-                        style={{ width: '100%', height: '100%', objectFit: 'contain', filter: filterCss }}
+                        style={{ width: '100%', height: '100%', objectFit: previewFit, filter: filterCss }}
                       />
                       {!capturing ? (
                         <button
@@ -411,7 +500,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
                         </button>
                       ) : (
                         <video
-                          ref={videoRef}
+                          ref={attachGuestPreviewVideo}
                           playsInline
                           muted
                           autoPlay
@@ -518,7 +607,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
         </div>
       </div>
 
-      {/* Minimal Execution Bar Only */}
+      {/* Minimal Execution Bar */}
       <div
         style={{
           display: 'flex',
@@ -545,20 +634,37 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
           Timer: {timerSec === 0 ? 'Off' : `${timerSec}s`}
         </button>
 
-        <button
-          type="button"
-          disabled={!camReady || capturing}
-          className="btn btn-primary kiosk-target"
-          style={{ minWidth: 190 }}
-          onClick={() => void handleRunSequence()}
-        >
-          <Camera size={18} />
-          {capturing
-            ? `Taking Pose ${activeIdx + 1}/${total}...`
-            : rightShots.some(Boolean)
-              ? 'Continue Remaining Poses'
-              : `Start ${total} Poses`}
-        </button>
+        {capturing ? (
+          <button type="button" className="btn btn-danger kiosk-target" onClick={handleCancelGuestCapture}>
+            <Square size={16} />
+            Cancel
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={!camReady}
+            className="btn btn-primary kiosk-target"
+            style={{ minWidth: 190 }}
+            onClick={() => void handleRunSequence()}
+          >
+            <Camera size={18} />
+            {singleRetakeIdx !== null
+              ? `Retake Pose #${singleRetakeIdx + 1}`
+              : rightShots.some(Boolean)
+                ? 'Continue Remaining Poses'
+                : `Start ${total} Poses`}
+          </button>
+        )}
+
+        {rightShots.every(Boolean) && !capturing ? (
+          <button
+            type="button"
+            className="btn btn-dark"
+            onClick={() => void mergeAndEnterReview(rightShots as Blob[])}
+          >
+            Edit & Print
+          </button>
+        ) : null}
 
         {rightShots.some(Boolean) && !capturing ? (
           <button
@@ -566,6 +672,7 @@ export const DuetGuestPage: React.FC<DuetGuestPageProps> = ({
             className="btn"
             onClick={() => {
               setRightShots(new Array(total).fill(null));
+              setSingleRetakeIdx(null);
               setActiveIdx(0);
             }}
           >

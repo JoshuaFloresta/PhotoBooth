@@ -5,13 +5,18 @@ import type { Preset, StickerPlacement } from '../lib/types';
 import { composeSheet } from '../features/compose/composeSheet';
 import { FILTERS } from '../features/compose/filters';
 import { FRAMES } from '../features/compose/frames';
+import { getCaptureAspect } from '../features/compose/layouts';
 import { STICKERS } from '../features/compose/stickers';
+import { mergeDuet } from '../features/duet/duetApi';
+import type { DuetPair } from './useBoothStore';
 
 interface ReviewEditStageProps {
   preset: Preset;
   shots: Blob[];
+  duetPairs?: DuetPair[] | null;
   recordedVideo: Blob | null;
   onUpdatePreset: (preset: Preset) => void;
+  onRecomposeDuetShots?: (shots: Blob[], nextPreset: Preset) => void;
   onRetakeSingle: (index: number) => void;
   onRetakeAll: () => void;
   onFinishToOutput: () => void;
@@ -20,8 +25,10 @@ interface ReviewEditStageProps {
 export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
   preset,
   shots,
+  duetPairs,
   recordedVideo,
   onUpdatePreset,
+  onRecomposeDuetShots,
   onRetakeSingle,
   onRetakeAll,
   onFinishToOutput,
@@ -101,6 +108,41 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
     const y = Math.max(0.05, Math.min(0.95, (e.clientY - rect.top) / rect.height));
     updateSticker(selectedSticker.uid, { x, y });
   };
+
+  const applyLayoutOrFitChange = async (nextPreset: Preset) => {
+    onUpdatePreset(nextPreset);
+    if (duetPairs?.length && onRecomposeDuetShots) {
+      const slotAspect = getCaptureAspect(nextPreset);
+      const out = { w: 1200, h: Math.max(360, Math.round(1200 / slotAspect)) };
+      const seam = nextPreset.layout.duetSeam ?? 'clean';
+      const fit = nextPreset.layout.imageFit ?? 'cover';
+      const merged = await Promise.all(
+        duetPairs.map((pair) => mergeDuet(pair.left, pair.right, out, seam, fit))
+      );
+      onRecomposeDuetShots(merged, nextPreset);
+    }
+  };
+
+  const currentFit = preset.layout.imageFit ?? (preset.layout.kind === 'duet' ? 'cover' : 'cover');
+  const isDuetOrGridDuet = Boolean(duetPairs?.length || preset.layout.kind === 'duet');
+  const layoutChoices: Array<{
+    id: string;
+    label: string;
+    kind: Preset['layout']['kind'];
+    paper: Preset['layout']['paper'];
+  }> = isDuetOrGridDuet
+    ? [
+        { id: 'duet-4x6', label: '4×6 Wide Strip', kind: 'duet', paper: { w: 4, h: 6, unit: 'in' } },
+        { id: 'duet-4x8', label: '4×8 Square Halves', kind: 'duet', paper: { w: 4, h: 8, unit: 'in' } },
+        { id: 'duet-5x7', label: '5×7 Balanced', kind: 'duet', paper: { w: 5, h: 7, unit: 'in' } },
+        { id: 'duet-grid', label: '2×2 Grid (6×4)', kind: 'grid', paper: { w: 6, h: 4, unit: 'in' } },
+      ]
+    : [
+        { id: 'std-strip', label: '2×6 Strip', kind: 'strip', paper: { w: 2, h: 6, unit: 'in' } },
+        { id: 'std-grid', label: '2×2 Grid (4×6)', kind: 'grid', paper: { w: 4, h: 6, unit: 'in' } },
+        { id: 'std-tall', label: '4×8 Tall', kind: 'strip', paper: { w: 4, h: 8, unit: 'in' } },
+        { id: 'std-polaroid', label: 'Polaroid', kind: 'polaroid', paper: { w: 4, h: 5, unit: 'in' } },
+      ];
 
   return (
     <div
@@ -253,14 +295,23 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button
                     type="button"
-                    className={`btn ${
-                      (preset.layout.imageFit ?? (preset.layout.kind === 'duet' ? 'contain' : 'cover')) === 'contain'
-                        ? 'btn-dark'
-                        : ''
-                    }`}
+                    className={`btn ${currentFit === 'cover' ? 'btn-dark' : ''}`}
                     style={{ minHeight: 34, padding: '4px 12px', fontSize: '0.8rem' }}
                     onClick={() =>
-                      onUpdatePreset({
+                      void applyLayoutOrFitChange({
+                        ...preset,
+                        layout: { ...preset.layout, imageFit: 'cover' },
+                      })
+                    }
+                  >
+                    Fill Frame (No Bars)
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${currentFit === 'contain' ? 'btn-dark' : ''}`}
+                    style={{ minHeight: 34, padding: '4px 12px', fontSize: '0.8rem' }}
+                    onClick={() =>
+                      void applyLayoutOrFitChange({
                         ...preset,
                         layout: { ...preset.layout, imageFit: 'contain' },
                       })
@@ -268,23 +319,38 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
                   >
                     Fit Full Photo (No Crop)
                   </button>
-                  <button
-                    type="button"
-                    className={`btn ${
-                      (preset.layout.imageFit ?? (preset.layout.kind === 'duet' ? 'contain' : 'cover')) === 'cover'
-                        ? 'btn-dark'
-                        : ''
-                    }`}
-                    style={{ minHeight: 34, padding: '4px 12px', fontSize: '0.8rem' }}
-                    onClick={() =>
-                      onUpdatePreset({
-                        ...preset,
-                        layout: { ...preset.layout, imageFit: 'cover' },
-                      })
-                    }
-                  >
-                    Fill Frame (Crop)
-                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>Sheet Layout & Ratio</div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {layoutChoices.map((choice) => {
+                    const active =
+                      preset.layout.kind === choice.kind &&
+                      preset.layout.paper.w === choice.paper.w &&
+                      preset.layout.paper.h === choice.paper.h;
+                    return (
+                      <button
+                        key={choice.id}
+                        type="button"
+                        className={`btn ${active ? 'btn-dark' : ''}`}
+                        style={{ minHeight: 34, padding: '4px 10px', fontSize: '0.78rem' }}
+                        onClick={() =>
+                          void applyLayoutOrFitChange({
+                            ...preset,
+                            layout: {
+                              ...preset.layout,
+                              kind: choice.kind,
+                              paper: choice.paper,
+                            },
+                          })
+                        }
+                      >
+                        {choice.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -568,7 +634,7 @@ export const ReviewEditStage: React.FC<ReviewEditStageProps> = ({
                     <select
                       value={preset.layout.duetSeam ?? 'clean'}
                       onChange={(e) =>
-                        onUpdatePreset({
+                        void applyLayoutOrFitChange({
                           ...preset,
                           layout: {
                             ...preset.layout,

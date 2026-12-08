@@ -15,6 +15,11 @@ import {
 import type { AppSettings, BoothStage, Preset, ReferencePose, Session } from '../lib/types';
 import { BUILT_IN_PRESETS, clonePreset, mergeBuiltInAndCustomPresets } from '../features/presets/defaults';
 
+export interface DuetPair {
+  left: Blob;
+  right: Blob;
+}
+
 interface BoothStore {
   hydrated: boolean;
   stage: BoothStage;
@@ -22,6 +27,7 @@ interface BoothStore {
   activePresetId: string;
   activeTimer: number;
   shots: Blob[];
+  duetPairs: DuetPair[] | null;
   recordedVideo: Blob | null;
   sessions: Session[];
   customReferences: ReferencePose[];
@@ -42,6 +48,7 @@ interface BoothStore {
   importPreset: (preset: Preset) => void;
 
   setShots: (shots: Blob[]) => void;
+  setDuetPairs: (pairs: DuetPair[] | null) => void;
   replaceShot: (index: number, blob: Blob) => void;
   setRecordedVideo: (video: Blob | null) => void;
   resetSessionCapture: () => void;
@@ -59,6 +66,7 @@ export const useBoothStore = create<BoothStore>((set, get) => ({
   activePresetId: BUILT_IN_PRESETS[0].id,
   activeTimer: BUILT_IN_PRESETS[0].capture.defaultTimer,
   shots: [],
+  duetPairs: null,
   recordedVideo: null,
   sessions: [],
   customReferences: [],
@@ -195,6 +203,8 @@ export const useBoothStore = create<BoothStore>((set, get) => ({
 
   setShots: (shots) => set({ shots }),
 
+  setDuetPairs: (duetPairs) => set({ duetPairs }),
+
   replaceShot: (index, blob) => {
     const next = [...get().shots];
     next[index] = blob;
@@ -203,7 +213,7 @@ export const useBoothStore = create<BoothStore>((set, get) => ({
 
   setRecordedVideo: (recordedVideo) => set({ recordedVideo }),
 
-  resetSessionCapture: () => set({ shots: [], recordedVideo: null }),
+  resetSessionCapture: () => set({ shots: [], duetPairs: null, recordedVideo: null }),
 
   addSession: (session) => {
     const next = [session, ...get().sessions].slice(0, 30);

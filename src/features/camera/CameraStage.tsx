@@ -52,7 +52,11 @@ interface CameraStageProps {
   onUpdatePreset: (preset: Preset) => void;
   onAddCustomReference: (ref: ReferencePose) => void;
   onCountdownChange: (active: boolean) => void;
-  onCompleteSequence: (shots: Blob[], video: Blob | null) => void;
+  onCompleteSequence: (
+    shots: Blob[],
+    video: Blob | null,
+    duetPairs?: Array<{ left: Blob; right: Blob }> | null
+  ) => void;
   onRetakeCaptured: (index: number, blob: Blob) => void;
 }
 
@@ -72,8 +76,8 @@ export const CameraStage: React.FC<CameraStageProps> = ({
   onCompleteSequence,
   onRetakeCaptured,
 }) => {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const captureVideoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const captureVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const demoStopRef = useRef<(() => void) | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -156,12 +160,40 @@ export const CameraStage: React.FC<CameraStageProps> = ({
 
   const bindStreamToVideos = useCallback(async (stream: MediaStream) => {
     if (captureVideoRef.current) {
-      captureVideoRef.current.srcObject = stream;
+      if (captureVideoRef.current.srcObject !== stream) {
+        captureVideoRef.current.srcObject = stream;
+      }
       await captureVideoRef.current.play().catch(() => {});
     }
     if (videoRef.current) {
-      videoRef.current.srcObject = stream;
+      if (videoRef.current.srcObject !== stream) {
+        videoRef.current.srcObject = stream;
+      }
       await videoRef.current.play().catch(() => {});
+    }
+  }, []);
+
+  const attachCaptureVideo = useCallback((el: HTMLVideoElement | null) => {
+    captureVideoRef.current = el;
+    if (el && streamRef.current) {
+      if (el.srcObject !== streamRef.current) {
+        el.srcObject = streamRef.current;
+      }
+      if (el.paused) {
+        void el.play().catch(() => {});
+      }
+    }
+  }, []);
+
+  const attachPreviewVideo = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el;
+    if (el && streamRef.current) {
+      if (el.srcObject !== streamRef.current) {
+        el.srcObject = streamRef.current;
+      }
+      if (el.paused) {
+        void el.play().catch(() => {});
+      }
     }
   }, []);
 
@@ -210,16 +242,40 @@ export const CameraStage: React.FC<CameraStageProps> = ({
     };
   }, [initCamera, stopStream]);
 
-  // Re-attach stream whenever the video element mounts in a new Duet strip cell
+  // Re-attach and resume stream whenever the video element mounts in a new cell or after cancel/retry
   useEffect(() => {
-    if (videoRef.current && streamRef.current && videoRef.current.srcObject !== streamRef.current) {
-      videoRef.current.srcObject = streamRef.current;
-      void videoRef.current.play().catch(() => {});
+    if (!streamRef.current) return;
+    if (captureVideoRef.current) {
+      if (captureVideoRef.current.srcObject !== streamRef.current) {
+        captureVideoRef.current.srcObject = streamRef.current;
+      }
+      if (captureVideoRef.current.paused) {
+        void captureVideoRef.current.play().catch(() => {});
+      }
     }
-  }, [activeShotIdx, duetSide, duetRetakeLeftIdx, duetLeftShots.length, cameraReady]);
+    if (videoRef.current) {
+      if (videoRef.current.srcObject !== streamRef.current) {
+        videoRef.current.srcObject = streamRef.current;
+      }
+      if (videoRef.current.paused) {
+        void videoRef.current.play().catch(() => {});
+      }
+    }
+  }, [
+    activeShotIdx,
+    duetSide,
+    duetRetakeLeftIdx,
+    duetLeftShots.length,
+    duetRightShots.length,
+    isRunning,
+    cameraReady,
+    cameraError,
+    preset.id,
+    preset.layout.kind,
+  ]);
 
   const baseAspect = useMemo(() => getCaptureAspect(preset), [preset]);
-  const captureAspect = isDuet ? Math.max(0.75, baseAspect / 2) : baseAspect;
+  const captureAspect = isDuet ? baseAspect / 2 : baseAspect;
 
   const currentPose = useMemo(() => {
     if (poseHidden || preset.poses.mode === 'off') return undefined;
@@ -256,11 +312,49 @@ export const CameraStage: React.FC<CameraStageProps> = ({
     setIsRunning(false);
     setCountdownNum(null);
     setPauseNum(null);
+    if (isDuet) {
+      setDuetRetakeLeftIdx(null);
+      const count = duetSide === 'left' ? duetLeftShots.length : duetRightShots.length;
+      setActiveShotIdx(Math.min(count, Math.max(0, preset.layout.shots - 1)));
+    } else {
+      setActiveShotIdx(retakeIndex ?? 0);
+    }
     onCountdownChange(false);
-  }, [onCountdownChange]);
+    if (streamRef.current) {
+      void bindStreamToVideos(streamRef.current);
+    }
+  }, [
+    bindStreamToVideos,
+    duetLeftShots.length,
+    duetRightShots.length,
+    duetSide,
+    isDuet,
+    onCountdownChange,
+    preset.layout.shots,
+    retakeIndex,
+  ]);
 
   const triggerShutter = useCallback(async () => {
-    if (!captureVideoRef.current || !cameraReady || isRunning) return;
+    if (!cameraReady || isRunning) return;
+
+    // Ensure camera stream tracks are still live; re-initialize automatically if interrupted
+    const hasLiveTrack =
+      streamRef.current?.getVideoTracks().some((t) => t.readyState === 'live') ?? false;
+    if (!hasLiveTrack) {
+      await initCamera({ forceDemo: isDemoCam });
+    }
+    if (!captureVideoRef.current || !streamRef.current) return;
+
+    const targetSingleIdx = duetRetakeLeftIdx ?? retakeIndex;
+    if (isDuet && targetSingleIdx === null) {
+      // Restarting a cancelled/partial sequence clears stale shots so preview & countdown begin cleanly at Pose 1
+      if (duetSide === 'left') {
+        setDuetLeftShots([]);
+      } else {
+        setDuetRightShots([]);
+      }
+      setActiveShotIdx(0);
+    }
 
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -372,25 +466,23 @@ export const CameraStage: React.FC<CameraStageProps> = ({
           return;
         }
         if (duetSide === 'left') {
-          const duetOut = { w: 1200, h: Math.max(420, Math.round(1200 / baseAspect)) };
+          const duetOut = { w: 1200, h: Math.max(360, Math.round(1200 / baseAspect)) };
+          const duetFit = preset.layout.imageFit ?? 'cover';
           if (isImportDuet) {
             const availableRight = duetRightShots.filter(Boolean);
             if (availableRight.length > 0) {
               const seam = preset.layout.duetSeam ?? 'clean';
+              const pairs = captured.map((leftBlob, idx) => ({
+                left: leftBlob,
+                right: duetRightShots[idx] ?? availableRight[idx % availableRight.length],
+              }));
               const merged = await Promise.all(
-                captured.map((leftBlob, idx) =>
-                  mergeDuet(
-                    leftBlob,
-                    duetRightShots[idx] ?? availableRight[idx % availableRight.length],
-                    duetOut,
-                    seam
-                  )
-                )
+                pairs.map((pair) => mergeDuet(pair.left, pair.right, duetOut, seam, duetFit))
               );
               setDuetLeftShots([]);
               setDuetRightShots([]);
               setDuetSide('left');
-              onCompleteSequence(merged, videoBlob);
+              onCompleteSequence(merged, videoBlob, pairs);
               return;
             }
           }
@@ -400,16 +492,19 @@ export const CameraStage: React.FC<CameraStageProps> = ({
           return;
         } else {
           const seam = preset.layout.duetSeam ?? 'clean';
-          const duetOut = { w: 1200, h: Math.max(420, Math.round(1200 / baseAspect)) };
+          const duetOut = { w: 1200, h: Math.max(360, Math.round(1200 / baseAspect)) };
+          const duetFit = preset.layout.imageFit ?? 'cover';
+          const pairs = duetLeftShots.map((leftBlob, idx) => ({
+            left: leftBlob,
+            right: captured[idx] ?? captured[0],
+          }));
           const merged = await Promise.all(
-            duetLeftShots.map((leftBlob, idx) =>
-              mergeDuet(leftBlob, captured[idx] ?? captured[0], duetOut, seam)
-            )
+            pairs.map((pair) => mergeDuet(pair.left, pair.right, duetOut, seam, duetFit))
           );
           setDuetLeftShots([]);
           setDuetRightShots([]);
           setDuetSide('left');
-          onCompleteSequence(merged, videoBlob);
+          onCompleteSequence(merged, videoBlob, pairs);
           return;
         }
       }
@@ -429,6 +524,8 @@ export const CameraStage: React.FC<CameraStageProps> = ({
     duetRetakeLeftIdx,
     duetRightShots,
     duetSide,
+    initCamera,
+    isDemoCam,
     isDuet,
     isImportDuet,
     isRunning,
@@ -468,6 +565,7 @@ export const CameraStage: React.FC<CameraStageProps> = ({
       presetId: preset.id,
       seamStyle: preset.layout.duetSeam ?? 'clean',
       filterId: preset.look.filterId,
+      slotAspect: baseAspect,
       lyricCues: preset.lyrics?.cues.map((c) => c.text),
       hostShots: duetLeftShots,
       shareApiBaseUrl: settings.shareApiBaseUrl || undefined,
@@ -568,21 +666,19 @@ export const CameraStage: React.FC<CameraStageProps> = ({
     const availableRight = duetRightShots.filter(Boolean);
     if (!duetLeftShots.length || !availableRight.length) return;
     const seam = preset.layout.duetSeam ?? 'clean';
-    const duetOut = { w: 1200, h: Math.max(420, Math.round(1200 / baseAspect)) };
+    const duetOut = { w: 1200, h: Math.max(360, Math.round(1200 / baseAspect)) };
+    const duetFit = preset.layout.imageFit ?? 'cover';
+    const pairs = duetLeftShots.map((leftBlob, idx) => ({
+      left: leftBlob,
+      right: duetRightShots[idx] ?? availableRight[idx % availableRight.length],
+    }));
     const merged = await Promise.all(
-      duetLeftShots.map((leftBlob, idx) =>
-        mergeDuet(
-          leftBlob,
-          duetRightShots[idx] ?? availableRight[idx % availableRight.length],
-          duetOut,
-          seam
-        )
-      )
+      pairs.map((pair) => mergeDuet(pair.left, pair.right, duetOut, seam, duetFit))
     );
     setDuetLeftShots([]);
     setDuetRightShots([]);
     setDuetSide('left');
-    onCompleteSequence(merged, null);
+    onCompleteSequence(merged, null, pairs);
   };
 
   const allPoses = [...BUNDLED_POSES, ...customReferences];
@@ -591,7 +687,7 @@ export const CameraStage: React.FC<CameraStageProps> = ({
 
   const renderVideoEl = (cellStyle?: React.CSSProperties) => (
     <video
-      ref={videoRef}
+      ref={attachPreviewVideo}
       playsInline
       muted
       autoPlay
@@ -618,7 +714,7 @@ export const CameraStage: React.FC<CameraStageProps> = ({
       />
       {/* Always-mounted offscreen capture element so moving preview across Duet rows never freezes frames */}
       <video
-        ref={captureVideoRef}
+        ref={attachCaptureVideo}
         playsInline
         muted
         autoPlay
@@ -794,19 +890,28 @@ export const CameraStage: React.FC<CameraStageProps> = ({
             </div>
 
             {/* Center Full Vertical Strip showing ALL snaps taken */}
-            <div className="duet-strip-frame" aria-label="All duet poses preview">
+            <div
+              className="duet-strip-frame"
+              aria-label="All duet poses preview"
+              style={{ ['--duet-row-aspect' as string]: String(baseAspect) }}
+            >
               {Array.from({ length: duetRows }).map((_, idx) => {
                 const leftUrl = duetLeftPreviewUrls[idx];
                 const rightUrl = duetRightPreviewUrls[idx];
                 const isLeftLive =
                   duetRetakeLeftIdx !== null
                     ? idx === duetRetakeLeftIdx
-                    : duetSide === 'left' && !leftUrl && idx === (isRunning ? activeShotIdx : duetLeftShots.length);
+                    : duetSide === 'left' &&
+                      (isRunning
+                        ? idx === activeShotIdx
+                        : !leftUrl && idx === Math.min(duetLeftShots.length, duetRows - 1));
                 const isRightLive =
                   duetRetakeLeftIdx === null &&
                   duetSide === 'right' &&
-                  !rightUrl &&
-                  idx === (isRunning ? activeShotIdx : duetRightShots.length);
+                  !isImportDuet &&
+                  (isRunning
+                    ? idx === activeShotIdx
+                    : !rightUrl && idx === Math.min(duetRightShots.length, duetRows - 1));
 
                 return (
                   <div key={idx} className="duet-strip-row">
@@ -814,16 +919,45 @@ export const CameraStage: React.FC<CameraStageProps> = ({
                     <div
                       className="duet-half-cell"
                       style={{
-                        background: leftUrl && !isLeftLive ? '#ffffff' : '#141414',
+                        background: isLeftLive || !leftUrl ? '#141414' : '#ffffff',
                         border: isLeftLive ? '1.5px dashed rgba(255,255,255,0.75)' : undefined,
                       }}
                     >
-                      {leftUrl && !isLeftLive ? (
+                      {isLeftLive ? (
+                        <>
+                          {renderVideoEl()}
+                          {countdownNum !== null ? (
+                            <div
+                              style={{
+                                position: 'absolute',
+                                inset: 0,
+                                display: 'grid',
+                                placeItems: 'center',
+                                fontFamily: 'var(--font-display)',
+                                fontWeight: 800,
+                                fontSize: '2.2rem',
+                                color: '#fff',
+                                textShadow: '0 2px 10px rgba(0,0,0,0.85)',
+                              }}
+                            >
+                              {countdownNum}
+                            </div>
+                          ) : null}
+                          <span style={{ position: 'absolute', top: 3, left: 5, fontSize: '0.6rem', fontWeight: 700 }}>
+                            {idx + 1}/{duetRows}
+                          </span>
+                        </>
+                      ) : leftUrl ? (
                         <>
                           <img
                             src={leftUrl}
                             alt={`Left pose ${idx + 1}`}
-                            style={{ width: '100%', height: '100%', objectFit: 'contain', filter: previewFilterCss }}
+                            style={{
+                              width: '100%',
+                              height: '100%',
+                              objectFit: (preset.layout.imageFit ?? 'cover') === 'cover' ? 'cover' : 'contain',
+                              filter: previewFilterCss,
+                            }}
                           />
                           {!isRunning ? (
                             <button
@@ -849,7 +983,22 @@ export const CameraStage: React.FC<CameraStageProps> = ({
                             </button>
                           ) : null}
                         </>
-                      ) : isLeftLive ? (
+                      ) : (
+                        <span style={{ fontSize: '0.62rem', opacity: 0.55 }}>
+                          {idx + 1}/{duetRows}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Right Half (Partner or Imported Image) */}
+                    <div
+                      className="duet-half-cell"
+                      style={{
+                        background: isRightLive || !rightUrl ? '#141414' : '#ffffff',
+                        border: isRightLive && !isImportDuet ? '1.5px dashed rgba(255,255,255,0.75)' : undefined,
+                      }}
+                    >
+                      {isRightLive ? (
                         <>
                           {renderVideoEl()}
                           {countdownNum !== null ? (
@@ -869,31 +1018,21 @@ export const CameraStage: React.FC<CameraStageProps> = ({
                               {countdownNum}
                             </div>
                           ) : null}
-                          <span style={{ position: 'absolute', top: 3, left: 5, fontSize: '0.6rem', fontWeight: 700 }}>
+                          <span style={{ position: 'absolute', top: 3, right: 5, fontSize: '0.6rem', fontWeight: 700 }}>
                             {idx + 1}/{duetRows}
                           </span>
                         </>
-                      ) : (
-                        <span style={{ fontSize: '0.62rem', opacity: 0.55 }}>
-                          {idx + 1}/{duetRows}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Right Half (Partner or Imported Image) */}
-                    <div
-                      className="duet-half-cell"
-                      style={{
-                        background: rightUrl ? '#ffffff' : '#141414',
-                        border: isRightLive && !isImportDuet ? '1.5px dashed rgba(255,255,255,0.75)' : undefined,
-                      }}
-                    >
-                      {rightUrl ? (
+                      ) : rightUrl ? (
                         <>
                           <img
                             src={rightUrl}
                             alt={`Right pose ${idx + 1}`}
-                            style={{ width: '100%', height: '100%', objectFit: 'contain', filter: previewFilterCss }}
+                            style={{
+                              width: '100%',
+                              height: '100%',
+                              objectFit: (preset.layout.imageFit ?? 'cover') === 'cover' ? 'cover' : 'contain',
+                              filter: previewFilterCss,
+                            }}
                           />
                           {isImportDuet && !isRunning ? (
                             <button
@@ -937,30 +1076,6 @@ export const CameraStage: React.FC<CameraStageProps> = ({
                         >
                           + Import Img
                         </button>
-                      ) : isRightLive ? (
-                        <>
-                          {renderVideoEl()}
-                          {countdownNum !== null ? (
-                            <div
-                              style={{
-                                position: 'absolute',
-                                inset: 0,
-                                display: 'grid',
-                                placeItems: 'center',
-                                fontFamily: 'var(--font-display)',
-                                fontWeight: 800,
-                                fontSize: '2.2rem',
-                                color: '#fff',
-                                textShadow: '0 2px 10px rgba(0,0,0,0.85)',
-                              }}
-                            >
-                              {countdownNum}
-                            </div>
-                          ) : null}
-                          <span style={{ position: 'absolute', top: 3, right: 5, fontSize: '0.6rem', fontWeight: 700 }}>
-                            {idx + 1}/{duetRows}
-                          </span>
-                        </>
                       ) : (
                         <>
                           <span style={{ position: 'absolute', top: 3, right: 5, fontSize: '0.6rem', opacity: 0.55 }}>
